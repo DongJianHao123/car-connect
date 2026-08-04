@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# PyInstaller
+build/
+dist/
+*.spec
+
+# Runtime data
+device_record.json
+log.txt
+
+# IDE / Editor
+.vscode/
+.idea/
+
+# Claude local settings
+.claude/settings.local.json
+
+# Superpowers brainstorming temp files
+.superpowers/brainstorm/
