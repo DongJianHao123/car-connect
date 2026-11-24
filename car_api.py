@@ -1,136 +1,324 @@
 """
-小车接口模块 — 与小车上位机 HTTP 通信
+小车接口模块 — 与小车 capp 的 HTTP 通信
+
+接口定义见固件 capp/src/routes/wifi.cpp：
+  GET  /api/wifi/scan     扫描周边 WiFi
+  POST /api/wifi/connect  下发 WiFi 配置（成功 200 {"ip": "..."}；失败 408 {"error": "..."}）
+  GET  /api/wifi/ip       查询当前局域网 IP
 """
 import time
 import requests
 import config
 
+# /connect 成功但小车还没拿到 DHCP 地址时，接口返回的占位值
+IP_PENDING_TEXT = "获取中..."
+# 未连上目标 WiFi 时，/api/wifi/ip 会回落到小车 AP 自己的地址
+_AP_SELF_IP = "192.168.4.1"
 
-def send_wifi_config(robot_ip=None, ssid="", password="", log_callback=None):
+
+def decode_ssid(raw):
     """
-    向小车发送 WiFi 配置参数，获取小车在内网分配的 IP 地址
+    把 wpa_cli 的 \\xHH 转义还原成 UTF-8，并去掉 NUL 等控制字符。
 
-    接口: POST http://{robot_ip}:{port}/connect
-    请求体: {"ssid": "...", "password": "..."}
-    响应体: {"ip": "172.16.x.x"}
+    旧版 capp（2026-11-03 之前构建）不做解码，/api/wifi/scan 原样返回
+    "\\xe7\\xb1\\xb3..."；新版返回真实中文。不含 \\x 的输入原样返回（幂等）。
+    """
+    raw = raw or ""
+    if "\\x" not in raw:
+        return _strip_control(raw)
 
-    Args:
-        robot_ip: 小车 IP 地址，默认使用 config.ROBOT_DEFAULT_IP
-        ssid: 目标局域网 WiFi 名称
-        password: 目标局域网 WiFi 密码（可为空字符串）
-        log_callback: 可选的日志回调函数，接收字符串参数
+    out = bytearray()
+    i, n = 0, len(raw)
+    while i < n:
+        if (raw[i] == "\\" and i + 3 < n and raw[i + 1] in "xX"
+                and all(c in "0123456789abcdefABCDEF" for c in raw[i + 2:i + 4])):
+            out.append(int(raw[i + 2:i + 4], 16))
+            i += 4
+            continue
+        out.extend(raw[i].encode("utf-8", errors="replace"))
+        i += 1
+    return _strip_control(out.decode("utf-8", errors="replace"))
+
+
+def _strip_control(text):
+    return "".join(ch for ch in text if ord(ch) >= 32 and ord(ch) != 127)
+
+
+def _base_url(robot_ip=None):
+    if robot_ip is None:
+        robot_ip = config.ROBOT_DEFAULT_IP
+    return f"http://{robot_ip}:{config.ROBOT_PORT}"
+
+
+def _json_or_empty(response):
+    try:
+        return response.json()
+    except ValueError:
+        return {}
+
+
+def _error_text(response):
+    """优先取固件返回的中文 error 字段。"""
+    msg = (_json_or_empty(response).get("error") or "").strip()
+    return msg if msg else f"HTTP {response.status_code}"
+
+
+def _wait_robot_ip(robot_ip, log, timeout=None, timeout_message=None):
+    """轮询 /api/wifi/ip 拿到真实内网 IP；超时返回空串。"""
+    if timeout is None:
+        timeout = config.ROBOT_IP_WAIT_TIMEOUT
+    url = f"{_base_url(robot_ip)}{config.ROBOT_IP_ENDPOINT}"
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            response = requests.get(url, timeout=5)
+            data = _json_or_empty(response) if response.status_code == 200 else {}
+            ip = (data.get("ip") or "").strip()
+            if ip and ip != _AP_SELF_IP and ip != IP_PENDING_TEXT:
+                log(f"  轮询到小车内网 IP: {ip}")
+                return ip
+        except requests.exceptions.RequestException:
+            pass
+        time.sleep(1)
+    if timeout_message:
+        log(timeout_message)
+    else:
+        log(f"  小车已连上目标 WiFi，但 {timeout} 秒内没取到内网 IP")
+    return ""
+
+
+def get_wifi_status(robot_ip=None):
+    """
+    查询小车当前连接的 WiFi 与 IP（判断“配网前已在线”用）
 
     Returns:
-        str: 小车返回的局域网 IP 地址
+        dict: {"ssid": str, "ip": str}；接口不可用/超时返回 {}
+    """
+    url = f"{_base_url(robot_ip)}{config.ROBOT_STATUS_ENDPOINT}"
+    try:
+        response = requests.get(url, timeout=8)
+        if response.status_code != 200:
+            return {}
+        data = _json_or_empty(response)
+        return {
+            "ssid": decode_ssid(data.get("ssid") or ""),
+            "ip": (data.get("ip") or "").strip(),
+        }
+    except requests.exceptions.RequestException:
+        return {}
+
+
+def get_system_info(robot_ip=None, timeout=8):
+    """
+    查询小车的系统信息（/api/system/info：{ip, mac}）
+
+    Returns:
+        dict: 成功返回 {"ip": str, "mac": str}；接口不可用/老固件返回 {}
+    """
+    url = f"{_base_url(robot_ip)}{config.ROBOT_SYSTEM_INFO_ENDPOINT}"
+    try:
+        response = requests.get(url, timeout=timeout)
+        if response.status_code != 200:
+            return {}
+        data = _json_or_empty(response)
+        return {
+            "ip": (data.get("ip") or "").strip(),
+            "mac": (data.get("mac") or "").strip(),
+        }
+    except requests.exceptions.RequestException:
+        return {}
+
+
+def get_system_mac(robot_ip=None):
+    """
+    查询小车设备 MAC（/api/system/info 的 mac，AP 网卡 wlan0）
+
+    Returns:
+        str: MAC 字符串；接口不可用/老固件返回空串
+    """
+    return get_system_info(robot_ip).get("mac", "")
+
+
+def get_arm_angles(robot_ip=None, timeout=None):
+    """
+    读取机械臂角度配置（/api/arm/angles：{driver, angles}）。
+
+    angles 里含 gripper_open / gripper_close（老师校准过的夹爪开合角度）。
+
+    Returns:
+        dict: 成功返回 {"driver": str, "angles": dict}；接口不可用/老固件返回 {}
+    """
+    if timeout is None:
+        timeout = config.FIND_CAR_TIMEOUT
+    url = f"{_base_url(robot_ip)}{config.ROBOT_ARM_ANGLES_ENDPOINT}"
+    try:
+        response = requests.get(url, timeout=timeout)
+        if response.status_code != 200:
+            return {}
+        data = _json_or_empty(response)
+        angles = data.get("angles")
+        if not isinstance(angles, dict):
+            return {}
+        return {"driver": (data.get("driver") or "").strip(), "angles": angles}
+    except requests.exceptions.RequestException:
+        return {}
+
+
+def preview_arm_angle(robot_ip, angles, key, value, driver=None, timeout=None):
+    """
+    只把一个舵机转到指定角度（/api/arm/angles/preview）。
+
+    用于「找车」：key 传 "gripper_open"/"gripper_close"，只动夹爪舵机，
+    不执行 /api/control 的完整抓取序列（不会俯身/抬臂）。angles 原样回传车上的
+    当前配置，接口内部会归一化后保存，避免覆盖校准值。
+
+    Returns:
+        (ok: bool, error: str)
+    """
+    if timeout is None:
+        timeout = config.FIND_CAR_TIMEOUT
+    payload = {"key": key, "value": int(value), "angles": angles}
+    if driver:
+        payload["driver"] = driver
+    url = f"{_base_url(robot_ip)}{config.ROBOT_ARM_PREVIEW_ENDPOINT}"
+    try:
+        response = requests.post(url, json=payload, timeout=timeout)
+    except requests.exceptions.Timeout:
+        return False, "超时无响应"
+    except requests.exceptions.ConnectionError:
+        return False, "无法连接（未开机或不在同一网络）"
+    except requests.exceptions.RequestException as e:
+        return False, str(e)
+    if response.status_code == 200:
+        return True, ""
+    return False, _error_text(response)
+
+
+def probe_car(robot_ip=None, log_callback=None):
+    """
+    确认小车 HTTP 服务可达（连上热点后最先调用，报错更明确）
 
     Raises:
-        requests.exceptions.RequestException: 网络请求失败
-        ValueError: 响应 JSON 中缺少 ip 字段
+        RuntimeError: 重试后仍不可达
     """
     def log(msg):
         if log_callback:
             log_callback(msg)
 
-    if robot_ip is None:
-        robot_ip = config.ROBOT_DEFAULT_IP
+    url = f"{_base_url(robot_ip)}{config.ROBOT_IP_ENDPOINT}"
+    last_error = ""
+    for attempt in range(1, 4):
+        try:
+            response = requests.get(url, timeout=5)
+            if response.status_code == 200:
+                data = _json_or_empty(response)
+                log(f"  小车 HTTP 在线，当前 IP: {data.get('ip') or '未知'}")
+                return True
+            last_error = _error_text(response)
+        except requests.exceptions.RequestException as e:
+            last_error = str(e)
+        if attempt < 3:
+            time.sleep(1)
+    raise RuntimeError(f"小车 HTTP 接口无响应（{url}）：{last_error}")
 
-    url = f"http://{robot_ip}:{config.ROBOT_PORT}{config.ROBOT_CONNECT_ENDPOINT}"
 
-    payload = {
-        "ssid": ssid,
-        "password": password,
-    }
+def send_wifi_config(robot_ip=None, ssid="", password="", log_callback=None):
+    """
+    向小车下发 WiFi 配置，返回小车在目标网络中的 IP
 
+    接口: POST http://{robot_ip}:{port}/api/wifi/connect
+    请求体: {"ssid": "...", "password": "..."}
+    响应体: {"ip": "172.16.x.x"}；失败 408 {"error": "连接失败，请检查密码或信号"}
+
+    Returns:
+        str: 小车内网 IP；DHCP 未完成时返回 "获取中..."
+
+    Raises:
+        RuntimeError: 小车返回错误或接口不可达（错误信息为固件中文原因）
+    """
+    def log(msg):
+        if log_callback:
+            log_callback(msg)
+
+    url = f"{_base_url(robot_ip)}{config.ROBOT_CONNECT_ENDPOINT}"
+    payload = {"ssid": ssid, "password": password}
     log(f"  请求接口: POST {url}")
     log(f"  请求体: {payload}")
 
     last_error = None
-    for attempt in range(1, 4):
+    for attempt in range(1, 3):
         try:
-            response = requests.post(
-                url,
-                json=payload,
-                timeout=config.CAR_API_TIMEOUT,
-            )
+            response = requests.post(url, json=payload, timeout=config.CAR_API_TIMEOUT)
             log(f"  响应状态码: {response.status_code}")
 
-            response.raise_for_status()
-            data = response.json()
-            log(f"  响应体: {data}")
+            if response.status_code == 200:
+                data = _json_or_empty(response)
+                lan_ip = (data.get("ip") or "").strip()
+                log(f"  响应体: {data}")
+                if lan_ip and lan_ip != IP_PENDING_TEXT:
+                    return lan_ip
+                # 小车已关联目标 WiFi，但 DHCP 还没完成
+                return _wait_robot_ip(robot_ip, log) or IP_PENDING_TEXT
 
-            # 从响应中提取 ip
-            lan_ip = data.get("ip", "")
-            if not lan_ip:
-                raise ValueError(f"小车返回数据中未包含 ip 字段，响应内容: {data}")
-
-            return lan_ip
-
-        except requests.exceptions.HTTPError as e:
-            status = e.response.status_code if e.response else "?"
-            log(f"  第{attempt}次请求 HTTP {status}: {e}")
-            last_error = f"小车接口返回 {status} 错误"
-            if status == 408 and attempt < 3:
-                log(f"  小车连目标 WiFi 超时，等待后重试...")
+            reason = _error_text(response)
+            last_error = reason
+            if response.status_code == 408 and attempt < 2:
+                wait = config.ROBOT_CONNECT_WAIT_TIMEOUT
+                log(f"  小车返回 408：仍在连接中，等待最多 {wait} 秒…")
+                lan_ip = _wait_robot_ip(
+                    robot_ip, log, timeout=wait,
+                    timeout_message="  小车仍未连上目标 WiFi，5 秒后重新下发配置")
+                if lan_ip:
+                    return lan_ip
                 time.sleep(5)
-            else:
-                break
+                continue
+            raise RuntimeError(reason)
 
-        except requests.exceptions.Timeout:
-            log(f"  第{attempt}次请求超时 ({config.CAR_API_TIMEOUT}秒)")
-            last_error = f"请求小车接口超时 ({config.CAR_API_TIMEOUT}秒): {url}"
-            if attempt < 3:
-                log(f"  等待 3 秒后重试...")
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+            last_error = f"请求小车接口失败: {e}"
+            log(f"  第{attempt}次请求失败: {e}")
+            if attempt < 2:
                 time.sleep(3)
 
-        except requests.exceptions.ConnectionError:
-            log(f"  第{attempt}次无法连接小车 (WiFi 可能尚未就绪)")
-            last_error = f"无法连接小车接口: {url}，请确认小车 AP 已连接且接口服务已启动"
-            if attempt < 3:
-                wait = attempt * 2
-                log(f"  等待 {wait} 秒后重试...")
-                time.sleep(wait)
-
-    raise requests.exceptions.ConnectionError(last_error)
+    raise RuntimeError(last_error or "小车接口无响应")
 
 
 def scan_wifi_from_car(robot_ip=None, log_callback=None):
     """
     让小车扫描周边 WiFi 网络（扫描两次，以第二次结果为准，硬件原因第一次不全）
 
-    接口: GET http://{robot_ip}:{port}/scan
+    接口: GET http://{robot_ip}:{port}/api/wifi/scan
     响应体: {"connected": "...", "list": [{"id":"...", "ssid":"...", "signal":-48, "secured":true}, ...]}
 
-    Args:
-        robot_ip: 小车 IP 地址，默认使用 config.ROBOT_DEFAULT_IP
-        log_callback: 可选的日志回调函数
-
     Returns:
-        dict: 第二次扫描结果 {"connected": str, "list": list}
+        dict: {"connected": str, "list": list}（ssid 已解码为真实中文）
 
     Raises:
         requests.exceptions.RequestException: 网络请求失败
+        RuntimeError: 接口返回非 JSON 或固件不支持
     """
     def log(msg):
         if log_callback:
             log_callback(msg)
 
-    if robot_ip is None:
-        robot_ip = config.ROBOT_DEFAULT_IP
-
-    url = f"http://{robot_ip}:{config.ROBOT_PORT}{config.ROBOT_SCAN_ENDPOINT}"
+    url = f"{_base_url(robot_ip)}{config.ROBOT_SCAN_ENDPOINT}"
 
     def _do_scan(scan_num):
         log(f"  第{scan_num}次扫描: GET {url}")
         response = requests.get(url, timeout=config.CAR_API_TIMEOUT)
         log(f"  响应状态码: {response.status_code}")
         response.raise_for_status()
-        return response.json()
+        try:
+            return response.json()
+        except ValueError:
+            raise RuntimeError(
+                f"小车扫描接口返回了非 JSON 内容（HTTP {response.status_code}），"
+                f"请确认小车固件版本（需要 0.6 及以上）"
+            )
 
     def _scan_pair():
         """执行一次扫描对（预热 + 正式），返回正式扫描结果"""
-        # 第一次扫描（预热，结果不全，丢弃）
         _do_scan(1)
-        # 第二次扫描（以此次结果为准）
         return _do_scan(2)
 
     last_error = None
@@ -138,8 +326,17 @@ def scan_wifi_from_car(robot_ip=None, log_callback=None):
         try:
             data = _scan_pair()
 
-            networks = data.get("list", [])
-            connected = data.get("connected", "")
+            networks = []
+            for net in data.get("list", []):
+                ssid = decode_ssid(net.get("ssid", ""))
+                if not ssid:
+                    continue  # 隐藏网络（全 NUL）不参与匹配
+                net["ssid"] = ssid
+                networks.append(net)
+            connected = decode_ssid(data.get("connected", ""))
+            data["list"] = networks
+            data["connected"] = connected
+
             log(f"  扫描完成: 共 {len(networks)} 个 WiFi, 当前连接: {connected or '无'}")
             for net in networks:
                 name = net.get("ssid", "?")
@@ -163,3 +360,60 @@ def scan_wifi_from_car(robot_ip=None, log_callback=None):
     raise requests.exceptions.ConnectionError(
         f"无法连接小车接口: {url}，请确认小车 AP 已连接且接口服务已启动"
     )
+
+
+def get_ota_version(robot_ip=None, timeout=None):
+    """
+    查询小车固件版本。
+
+    Returns:
+        dict: 成功 {"version": str, "updated": ..., ...}；不可达/老固件返回 {}
+    """
+    if timeout is None:
+        timeout = config.OTA_PREFLIGHT_TIMEOUT
+    url = f"{_base_url(robot_ip)}{config.ROBOT_OTA_VERSION_ENDPOINT}"
+    try:
+        response = requests.get(url, timeout=timeout)
+        if response.status_code != 200:
+            return {}
+        return _json_or_empty(response)
+    except requests.exceptions.RequestException:
+        return {}
+
+
+def post_ota_bootstrap(robot_ip, script_bytes, filename="ota-bootstrap.sh", timeout=None):
+    """
+    向小车推送引导脚本（multipart，第一个 part 即文件，脚本约 1KB）。
+
+    Returns:
+        (ok: bool, error: str)
+    """
+    if timeout is None:
+        timeout = config.OTA_UPLOAD_TIMEOUT
+    url = f"{_base_url(robot_ip)}{config.ROBOT_OTA_UPDATE_ENDPOINT}"
+    try:
+        response = requests.post(
+            url,
+            files={"file": (filename, script_bytes, "application/octet-stream")},
+            timeout=timeout,
+        )
+    except requests.exceptions.RequestException as e:
+        return False, f"无法连接: {e}"
+    if response.status_code == 200:
+        return True, ""
+    if response.status_code == 404:
+        return False, "固件不支持 OTA 接口"
+    return False, _error_text(response)
+
+
+def get_ota_boot_log(robot_ip=None, timeout=3):
+    """取回车侧引导脚本日志（static/__ota_boot.log）；失败返回空串。"""
+    ip = robot_ip or config.ROBOT_DEFAULT_IP
+    url = f"http://{ip}:{config.ROBOT_PORT}/__ota_boot.log"
+    try:
+        response = requests.get(url, timeout=timeout)
+        if response.status_code != 200:
+            return ""
+        return response.text or ""
+    except requests.exceptions.RequestException:
+        return ""
