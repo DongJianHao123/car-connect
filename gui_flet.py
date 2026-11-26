@@ -80,6 +80,8 @@ def ota_bar_value(state):
 class CarConnectApp:
     """主应用类，管理所有 Flet GUI 组件和交互逻辑"""
 
+    _selftest_ran = False  # 单测无窗口构造（object.__new__）也要有默认值
+
     def __init__(self, page: ft.Page):
         self.page = page
         self.devices = []
@@ -725,8 +727,49 @@ class CarConnectApp:
                     tooltip=(note + (f"（{at}）" if at else "")).strip() or None,
                 )
 
+        # 批量自动测试结果小标（与配网/OTA 状态无关）
+        selftest_badge = None
+        selftest_detail_btn = None
+        selftest_record = device.get("selftest")
+        if selftest_record:
+            selftest_summary = selftest_record.get("summary") or {}
+            selftest_error = (selftest_record.get("error") or "").strip()
+            when = data_manager.format_selftest_ts(selftest_record)
+            tip = (f"{when} · " if when else "") + (
+                selftest_error or data_manager.selftest_result_text(selftest_record))
+            if selftest_error.startswith("预检失败") or selftest_error == "不可达":
+                selftest_badge = ft.Text(
+                    "⛔ 不可测", size=11, color=ft.Colors.GREY_600,
+                    weight=ft.FontWeight.W_500, tooltip=tip)
+            elif selftest_error == "已取消":
+                selftest_badge = ft.Text(
+                    "⚪ 已取消", size=11, color=ft.Colors.GREY_600,
+                    weight=ft.FontWeight.W_500, tooltip=tip)
+            elif selftest_summary.get("ok"):
+                selftest_badge = ft.Text(
+                    f"✅ {selftest_summary.get('pass', 0)}/{selftest_summary.get('total', 0)}",
+                    size=11, color=ft.Colors.GREEN,
+                    weight=ft.FontWeight.W_500, tooltip=tip)
+            else:
+                selftest_badge = ft.Text(
+                    f"❌ {selftest_summary.get('fail', 0)}/{selftest_summary.get('total', 0)}",
+                    size=11, color=ft.Colors.RED,
+                    weight=ft.FontWeight.W_500, tooltip=tip)
+            selftest_detail_btn = ft.TextButton(
+                content=ft.Text("🧪 详情", size=11),
+                height=24,
+                tooltip="查看自动测试详情",
+                on_click=lambda e, d=device: self._show_device_detail(d),
+            )
+        elif self._selftest_ran:
+            selftest_badge = ft.Text(
+                "⚪ 未测", size=11, color=ft.Colors.GREY_600,
+                weight=ft.FontWeight.W_500)
+
         right_row = ft.Row(
-            [c for c in (version_badge, reach_badge, ota_badge, chip) if c is not None],
+            [c for c in (version_badge, reach_badge, ota_badge,
+                         selftest_badge, selftest_detail_btn, chip)
+             if c is not None],
             spacing=6)
 
         title_row = ft.Row([
@@ -935,6 +978,8 @@ class CarConnectApp:
             ft.Text(f"IP 校正: {device.get('ip_fix_note') or '未校正'}", size=14),
             ft.Text(f"校正时间: {device.get('ip_fix_at') or '无'}", size=14),
             ft.Text(f"最近日志: {device.get('last_log', '无')}", size=14),
+            ft.Divider(height=1),
+            *self._selftest_detail_controls(device),
             ft.Row([
                 ft.TextButton(
                     content=ft.Text("复制 IP"),
@@ -1736,7 +1781,160 @@ class CarConnectApp:
                    f"不可达 {summary.get('unreachable', 0)}，"
                    f"取消 {summary.get('cancelled', 0)}")
         self._log(message)
-        self._show_snackbar_ui(message)
+        if summary.get("total", 0) == 0:
+            self._show_snackbar_ui(message)
+            return
+        self._show_selftest_summary_dialog(summary, batch_records)
+
+    def _selftest_detail_controls(self, device):
+        record = device.get("selftest")
+        controls = [ft.Text("自动测试", size=14, weight=ft.FontWeight.W_600)]
+        if not record:
+            controls.append(ft.Text("尚未测试", size=13))
+            return controls
+
+        summary = record.get("summary") or {}
+        error = (record.get("error") or "").strip()
+        mode_text = "完整档" if record.get("mode") == selftest_core.MODE_FULL else "安全档"
+        when = data_manager.format_selftest_ts(record) or "未知时间"
+        controls.append(ft.Text(
+            f"{when} · {mode_text} · {data_manager.selftest_result_text(record)}"
+            f"（通过 {summary.get('pass', 0)} / 失败 {summary.get('fail', 0)}"
+            f" / 跳过 {summary.get('skip', 0)}）", size=13))
+        if error:
+            controls.append(ft.Text(f"整车错误: {error}", size=12,
+                                    color=ft.Colors.RED_400))
+        icons = {"pass": "✅", "fail": "❌", "skip": "⏭"}
+        colors = {"pass": ft.Colors.GREEN_700, "fail": ft.Colors.RED_600,
+                  "skip": ft.Colors.GREY_600}
+        for item in record.get("items") or []:
+            status = item.get("status")
+            text = (f"{icons.get(status, '•')} {item.get('name', '')}"
+                    f"  {item.get('elapsedMs', 0)}ms")
+            if item.get("error"):
+                text += f"  {item['error']}"
+            controls.append(ft.Text(text, size=12, color=colors.get(status)))
+        controls.append(ft.TextButton(
+            content=ft.Text("导出本车 JSON"),
+            on_click=lambda e, d=device: self._export_selftest_single(d)))
+        return controls
+
+    def _show_selftest_summary_dialog(self, summary, batch_records):
+        def counter(number, label, color):
+            return ft.Column([
+                ft.Text(f"{number}", size=36, weight=ft.FontWeight.BOLD,
+                        color=color),
+                ft.Text(label, size=12),
+            ], horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=0, tight=True)
+
+        counts = ft.Row([
+            counter(summary.get("pass", 0), "通过", ft.Colors.GREEN_600),
+            ft.Container(width=24),
+            counter(summary.get("fail", 0), "失败", ft.Colors.RED_600),
+            ft.Container(width=24),
+            counter(summary.get("unreachable", 0), "不可达", ft.Colors.GREY_600),
+            ft.Container(width=24),
+            counter(summary.get("cancelled", 0), "取消", ft.Colors.ORANGE_600),
+        ], alignment=ft.MainAxisAlignment.CENTER)
+
+        rows = []
+        for entry in batch_records:
+            record = entry.get("record") or {}
+            failed = [item for item in record.get("items") or []
+                      if item.get("status") == "fail"]
+            error = (record.get("error") or "").strip()
+            if not failed and not error:
+                continue
+            reason = error or "；".join(
+                f"{item.get('name', '')}: {item.get('error') or '失败'}"
+                for item in failed[:3])
+            name = (entry.get("device") or {}).get("ap_name", "")
+            rows.append(ft.Text(f"• {name}：{reason}",
+                                size=12, color=ft.Colors.RED_400))
+        if not rows:
+            rows.append(ft.Text("全部通过", size=13,
+                                color=ft.Colors.GREEN_600))
+
+        content = ft.Column([
+            counts,
+            ft.Divider(height=1),
+            ft.Container(width=520, height=240, content=ft.Column(
+                rows, spacing=4, tight=True, scroll=ft.ScrollMode.AUTO)),
+        ], spacing=8, tight=True)
+
+        devices = [entry["device"] for entry in batch_records]
+        actions = [
+            ft.TextButton(content=ft.Text("关闭"),
+                          on_click=lambda e: self._close_dialog()),
+            ft.TextButton(content=ft.Text("导出批次 JSON"),
+                          on_click=lambda e: self._export_selftest_batch_json(devices)),
+            ft.TextButton(content=ft.Text("导出 CSV"),
+                          on_click=lambda e: self._export_selftest_batch_csv(devices)),
+        ]
+        dialog = ft.AlertDialog(title=ft.Text("批量自动测试结果"),
+                                content=content, actions=actions)
+        self._show_dialog(dialog)
+
+    def _ask_save_path(self, title, default_name, ext, type_label, pattern):
+        from tkinter import filedialog, Tk
+        root = Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        filepath = filedialog.asksaveasfilename(
+            title=title, defaultextension=f".{ext}",
+            filetypes=[(type_label, pattern)], initialfile=default_name)
+        root.destroy()
+        return filepath
+
+    @report_errors
+    def _export_selftest_single(self, device):
+        if not device.get("selftest"):
+            self._show_snackbar("这台车还没有测试结果")
+            return
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        path = self._ask_save_path(
+            "导出本车自动测试结果",
+            f"selftest_{device.get('ap_name', 'car')}_{stamp}.json",
+            "json", "JSON 文件", "*.json")
+        if not path:
+            return
+        try:
+            data_manager.export_selftest_json([device], path)
+            self._log(f"已导出测试结果: {path}")
+            self._show_snackbar(f"测试结果已导出到:\n{path}")
+        except Exception as ex:
+            self._show_snackbar(f"导出失败: {ex}", is_error=True)
+
+    @report_errors
+    def _export_selftest_batch_json(self, devices):
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        path = self._ask_save_path(
+            "导出批次自动测试结果", f"selftest_batch_{stamp}.json",
+            "json", "JSON 文件", "*.json")
+        if not path:
+            return
+        try:
+            data_manager.export_selftest_json(devices, path)
+            self._log(f"已导出批次测试结果: {path}")
+            self._show_snackbar(f"批次测试结果已导出到:\n{path}")
+        except Exception as ex:
+            self._show_snackbar(f"导出失败: {ex}", is_error=True)
+
+    @report_errors
+    def _export_selftest_batch_csv(self, devices):
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        path = self._ask_save_path(
+            "导出批次自动测试结果（CSV）", f"selftest_batch_{stamp}.csv",
+            "csv", "CSV 文件", "*.csv")
+        if not path:
+            return
+        try:
+            data_manager.export_selftest_csv(devices, path)
+            self._log(f"已导出批次测试 CSV: {path}")
+            self._show_snackbar(f"批次测试 CSV 已导出到:\n{path}")
+        except Exception as ex:
+            self._show_snackbar(f"导出失败: {ex}", is_error=True)
 
     # ==================== 事件: 批量 OTA ====================
 
