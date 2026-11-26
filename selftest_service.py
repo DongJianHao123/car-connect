@@ -15,6 +15,11 @@ import selftest_core
 
 MOTION_BY_ID = {row["id"]: row for row in selftest_core.MOTION_ROWS}
 
+# 失败时的疑似原因（写进 item["hint"]，详情/汇总/CSV 展示）
+HINT_ESP32 = "疑似 ESP32 固件未更新（不支持固定距离/角度指令）"
+HINT_WIFI = "疑似 WiFi 固件故障"
+HINT_CAMERA = "疑似摄像头故障"
+
 
 class SelftestClient:
     """一台车的 HTTP 封装。测试可注入同接口的假对象：factory(ip, log)。"""
@@ -374,7 +379,7 @@ def _step(name, ok, elapsed_ms=0, detail="", error=""):
 def _new_item(definition):
     return {"id": definition["id"], "name": definition["name"],
             "group": definition["group"], "status": "pending",
-            "steps": [], "elapsedMs": 0, "error": ""}
+            "steps": [], "elapsedMs": 0, "error": "", "hint": ""}
 
 
 def _set_skip(item, reason):
@@ -411,6 +416,8 @@ def _run_motion_row(client, item, row):
         if not result["ok"]:
             ok_all = False
             error = result.get("error") or f"{step['name']} 失败"
+            if "distance" in params or "angle" in params:
+                item["hint"] = HINT_ESP32
             client.stop()
             break
     item["status"] = "pass" if ok_all else "fail"
@@ -445,6 +452,8 @@ def _run_camera_on(client, item, mac):
     item["status"] = "pass" if ok else "fail"
     item["error"] = "" if ok else (
         open_result.get("error") or frame_error or "未取到有效画面")
+    if not ok:
+        item["hint"] = HINT_CAMERA
     item["elapsedMs"] = _elapsed_ms(started)
 
 
@@ -597,6 +606,8 @@ def _run_wifi(client, item):
                                detail=detail, error=error))
     item["status"] = "pass" if ok else "fail"
     item["error"] = error
+    if not ok:
+        item["hint"] = HINT_WIFI
     item["elapsedMs"] = _elapsed_ms(started)
 
 

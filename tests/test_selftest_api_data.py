@@ -86,9 +86,11 @@ class DataManagerSelftestTest(unittest.TestCase):
         self.assertEqual(data_manager.selftest_result_text(None), "未测")
 
     def test_failed_names(self):
-        record = {"items": [{"name": "摄像头取帧", "status": "fail"},
+        record = {"items": [{"name": "摄像头取帧", "status": "fail",
+                             "hint": "疑似摄像头故障"},
                             {"name": "WiFi 扫描", "status": "pass"}]}
-        self.assertEqual(data_manager.selftest_failed_names(record), "摄像头取帧")
+        self.assertEqual(data_manager.selftest_failed_names(record),
+                         "摄像头取帧（疑似摄像头故障）")
 
     def test_exports_json_and_csv(self):
         device = {
@@ -96,7 +98,8 @@ class DataManagerSelftestTest(unittest.TestCase):
             "car_version": "0.8.0",
             "selftest": {
                 "ts": 1795602070, "mode": "safe", "version": "0.8.0", "error": "",
-                "items": [{"name": "摄像头取帧", "status": "fail"}],
+                "items": [{"name": "摄像头取帧", "status": "fail",
+                           "hint": "疑似摄像头故障"}],
                 "summary": {"pass": 0, "fail": 1, "skip": 0, "total": 1, "ok": False},
             },
         }
@@ -111,11 +114,13 @@ class DataManagerSelftestTest(unittest.TestCase):
                 rows = list(csv.reader(handle))
         self.assertEqual(payload[0]["name"], "car1")
         self.assertEqual(payload[0]["selftest"]["summary"]["fail"], 1)
+        self.assertEqual(payload[0]["selftest"]["items"][0]["hint"],
+                         "疑似摄像头故障")
         self.assertEqual(rows[0], ["名称", "IP", "MAC", "版本", "测试时间", "档位",
                                    "结论", "通过数", "失败数", "失败项"])
         self.assertEqual(rows[1][0], "car1")
         self.assertEqual(rows[1][6], "失败 1/1")
-        self.assertEqual(rows[1][9], "摄像头取帧")
+        self.assertEqual(rows[1][9], "摄像头取帧（疑似摄像头故障）")
 
     def test_device_csv_has_selftest_columns(self):
         device = data_manager.create_default_device("car1")

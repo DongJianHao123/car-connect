@@ -244,13 +244,17 @@ def selftest_result_text(record):
 
 
 def selftest_failed_names(record):
-    """失败项名称，用中文分号连接。"""
+    """失败项名称（带疑似原因），用中文分号连接。"""
     if not record:
         return ""
-    return "；".join(
-        item.get("name") or item.get("id") or ""
-        for item in record.get("items") or []
-        if item.get("status") == "fail")
+    names = []
+    for item in record.get("items") or []:
+        if item.get("status") != "fail":
+            continue
+        name = item.get("name") or item.get("id") or ""
+        hint = (item.get("hint") or "").strip()
+        names.append(f"{name}（{hint}）" if hint else name)
+    return "；".join(names)
 
 
 def export_selftest_json(devices, filepath):

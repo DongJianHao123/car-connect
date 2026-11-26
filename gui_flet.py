@@ -1814,6 +1814,9 @@ class CarConnectApp:
             if item.get("error"):
                 text += f"  {item['error']}"
             controls.append(ft.Text(text, size=12, color=colors.get(status)))
+            if item.get("hint"):
+                controls.append(ft.Text(f"    {item['hint']}", size=11,
+                                        color=ft.Colors.ORANGE_700))
         controls.append(ft.TextButton(
             content=ft.Text("导出本车 JSON"),
             on_click=lambda e, d=device: self._export_selftest_single(d)))
@@ -1838,6 +1841,12 @@ class CarConnectApp:
             counter(summary.get("cancelled", 0), "取消", ft.Colors.ORANGE_600),
         ], alignment=ft.MainAxisAlignment.CENTER)
 
+        def fail_text(item):
+            text = f"{item.get('name', '')}: {item.get('error') or '失败'}"
+            if item.get("hint"):
+                text += f"（{item['hint']}）"
+            return text
+
         rows = []
         for entry in batch_records:
             record = entry.get("record") or {}
@@ -1846,9 +1855,7 @@ class CarConnectApp:
             error = (record.get("error") or "").strip()
             if not failed and not error:
                 continue
-            reason = error or "；".join(
-                f"{item.get('name', '')}: {item.get('error') or '失败'}"
-                for item in failed[:3])
+            reason = error or "；".join(fail_text(item) for item in failed[:3])
             name = (entry.get("device") or {}).get("ap_name", "")
             rows.append(ft.Text(f"• {name}：{reason}",
                                 size=12, color=ft.Colors.RED_400))

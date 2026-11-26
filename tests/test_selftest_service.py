@@ -33,6 +33,7 @@ class FakeClient:
         self.arm_write_ok = True
         self.camera_frame = True
         self.tennis = True
+        self.wifi_list = [{"ssid": "Class"}, {"ssid": ""}]
         self.demo_states = ["running", "done"]
         self.demo_index = 0
         self.cancelled = False
@@ -109,7 +110,7 @@ class FakeClient:
     def wifi_scan(self):
         self.calls.append(("wifi_scan",))
         return {"ok": True,
-                "list": [{"ssid": "Class"}, {"ssid": ""}],
+                "list": self._copy(self.wifi_list),
                 "connected": "Class", "error": ""}
 
     def arm_read(self):
@@ -178,7 +179,16 @@ class SafeTierTest(unittest.TestCase):
         camera_on = device["selftest"]["items"][0]
         self.assertEqual(camera_on["status"], "fail")
         self.assertIn("快照过小", camera_on["steps"][-1]["error"])
+        self.assertIn("疑似摄像头故障", camera_on["hint"])
         self.assertEqual(summary["fail"], 1)
+
+    def test_wifi_empty_hints_wifi_firmware(self):
+        fake = FakeClient()
+        fake.wifi_list = []
+        _, device, _ = _run(fake)
+        wifi = [i for i in device["selftest"]["items"] if i["id"] == "wifi_scan"][0]
+        self.assertEqual(wifi["status"], "fail")
+        self.assertIn("疑似 WiFi 固件故障", wifi["hint"])
 
     def test_no_tennis_skips_demo(self):
         fake = FakeClient()
@@ -202,6 +212,7 @@ class FullTierTest(unittest.TestCase):
         failed = [i for i in motion if i["status"] == "fail"]
         self.assertEqual(len(failed), 1)
         self.assertEqual(failed[0]["error"], "电机堵转")
+        self.assertIn("疑似 ESP32 固件未更新", failed[0]["hint"])
         self.assertIn(("stop",), fake.calls)
         # 失败行之后的所有动作与抓球都是 skip
         failed_index = motion.index(failed[0])
@@ -217,6 +228,15 @@ class FullTierTest(unittest.TestCase):
         self.assertEqual(items[11]["status"], "pass")
         self.assertEqual(items[12]["status"], "pass")
         self.assertEqual(summary["fail"], 1)
+
+    def test_time_motion_failure_has_no_esp32_hint(self):
+        fake = FakeClient()
+        fake.fail_control_call = 3   # 第 2 行（前进 2s）的第一步，纯 time 参数
+        _, device, _ = _run(fake, mode="full")
+        failed = [i for i in device["selftest"]["items"][:8]
+                  if i["status"] == "fail"]
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(failed[0]["hint"], "")
 
 
 class PrecheckTest(unittest.TestCase):
