@@ -133,6 +133,25 @@ LOG_FILE = os.path.join(BASE_DIR, "log.txt")
 # 升级包下载目录（URL 方式下载到这里）
 PACKAGES_DIR = os.path.join(BASE_DIR, "packages")
 
+# ==================== 批量自动测试 ====================
+# 车与车之间的默认并发数（选项面板可调 1-5）
+SELFTEST_CONCURRENCY = 3
+# 每台车开始前探测 /api/system/info 的超时（秒）
+SELFTEST_PROBE_TIMEOUT = 3
+# 单台车总时限（秒）：安全档 / 完整档
+SELFTEST_CAR_DEADLINE_SAFE = 120
+SELFTEST_CAR_DEADLINE_FULL = 900
+# 行驶动作速度（%）——/api/control 的 speed
+SELFTEST_SPEED = 30
+# 快照判「有画面」的最小 JPEG 字节数
+SELFTEST_SNAPSHOT_MIN_BYTES = 10240
+# 测试截图保存目录（与 exe 同目录）
+SELFTEST_SNAPSHOT_DIR = os.path.join(BASE_DIR, "selftest_snapshots")
+# 自动抓网球轮询上限（秒）
+SELFTEST_DEMO_TIMEOUT = 90
+# 自动抓网球默认参数（与网页 Demo 页一致）
+SELFTEST_DEMO_PARAMS = {"target_size": 300, "speed": 25, "turn_speed": 25}
+
 
 def resource_path(name):
     """随程序打包的资源文件路径（单文件 exe 时在 _MEIPASS 解压目录里）"""
