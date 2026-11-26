@@ -63,6 +63,34 @@ def _error_text(response):
     return msg if msg else f"HTTP {response.status_code}"
 
 
+def _request_json(method, robot_ip, endpoint, timeout, params=None, body=None):
+    """
+    通用 JSON 请求，供批量自动测试的多个接口复用。
+
+    Returns:
+        (status, data, error)：连接/超时 status=0；404 的 error 统一成升级提示。
+    """
+    url = f"{_base_url(robot_ip)}{endpoint}"
+    try:
+        if method == "GET":
+            response = requests.get(url, params=params, timeout=timeout)
+        else:
+            response = requests.post(url, params=params, json=body, timeout=timeout)
+    except requests.exceptions.Timeout:
+        return 0, {}, f"超时（{timeout}s）"
+    except requests.exceptions.ConnectionError:
+        return 0, {}, "无法连接（未开机或不在同一网络）"
+    except requests.exceptions.RequestException as e:
+        return 0, {}, str(e)
+
+    data = _json_or_empty(response)
+    if 200 <= response.status_code < 300:
+        return response.status_code, data, ""
+    if response.status_code == 404:
+        return 404, data, "固件不支持该接口（需升级）"
+    return response.status_code, data, _error_text(response)
+
+
 def _wait_robot_ip(robot_ip, log, timeout=None, timeout_message=None):
     """轮询 /api/wifi/ip 拿到真实内网 IP；超时返回空串。"""
     if timeout is None:
@@ -466,3 +494,66 @@ def get_ota_boot_log(robot_ip=None, timeout=3):
         return response.text or ""
     except requests.exceptions.RequestException:
         return ""
+
+
+# ==================== 批量自动测试接口 ====================
+
+def control(robot_ip, action, speed=None, distance=None, angle=None,
+            time_ms=None, timeout=35):
+    """GET /api/control?action=...（distance/angle 优先于 time，与固件一致）。"""
+    params = {"action": action}
+    if speed is not None:
+        params["speed"] = int(speed)
+    if distance is not None:
+        params["distance"] = distance
+    elif angle is not None:
+        params["angle"] = angle
+    elif time_ms is not None and time_ms > 0:
+        params["time"] = int(time_ms)
+    return _request_json("GET", robot_ip, "/api/control", timeout, params=params)
+
+
+def get_motor_status(robot_ip=None, timeout=5):
+    """GET /api/motor/status；失败返回 {}。"""
+    status, data, _ = _request_json("GET", robot_ip, "/api/motor/status", timeout)
+    return data if status == 200 else {}
+
+
+def camera_open(robot_ip=None, timeout=8):
+    return _request_json("POST", robot_ip, "/api/camera/open", timeout, body={})
+
+
+def camera_close(robot_ip=None, timeout=8):
+    return _request_json("POST", robot_ip, "/api/camera/close", timeout, body={})
+
+
+def get_camera_status(robot_ip=None, timeout=5):
+    return _request_json("GET", robot_ip, "/api/camera/status", timeout)
+
+
+def get_camera_snapshot(robot_ip=None, timeout=10):
+    return _request_json("GET", robot_ip, "/api/camera/snapshot", timeout)
+
+
+def demo_init(robot_ip, params, timeout=15):
+    return _request_json("POST", robot_ip, "/api/demo/init", timeout, body=params)
+
+
+def get_demo_status(robot_ip=None, timeout=5):
+    return _request_json("GET", robot_ip, "/api/demo/status", timeout)
+
+
+def demo_stop(robot_ip=None, timeout=8):
+    return _request_json("POST", robot_ip, "/api/demo/stop", timeout, body={})
+
+
+def get_demo_list(robot_ip=None, timeout=8):
+    return _request_json("GET", robot_ip, "/api/demo/list", timeout)
+
+
+def set_arm_angles(robot_ip, driver, angles, timeout=8):
+    """POST /api/arm/angles 写回完整角度配置。Returns: (ok, error)。"""
+    status, _, error = _request_json(
+        "POST", robot_ip, "/api/arm/angles", timeout,
+        body={"driver": driver, "angles": angles})
+    return 200 <= status < 300, error

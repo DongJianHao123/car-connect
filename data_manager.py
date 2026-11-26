@@ -6,6 +6,7 @@ import csv
 import os
 import shutil
 import threading
+import time
 from datetime import datetime
 import config
 
@@ -37,6 +38,7 @@ def create_default_device(ap_name):
         "ota_at": "",
         "ip_fix_at": "",
         "ip_fix_note": "",
+        "selftest": None,
         "last_log": f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} 扫描发现设备",
     }
 
@@ -119,12 +121,18 @@ def export_csv(devices, filepath):
                         "reachable", "reachable_note",
                         "checked_at", "car_version", "car_version_at",
                         "ota_status", "ota_version", "ota_note",
-                        "ota_at", "ip_fix_at", "ip_fix_note", "last_log"],
+                        "ota_at", "ip_fix_at", "ip_fix_note", "last_log",
+                        "selftest_at", "selftest_result", "selftest_failed"],
             extrasaction="ignore",
         )
         writer.writeheader()
         for d in devices:
-            writer.writerow(d)
+            row = dict(d)
+            record = d.get("selftest") or {}
+            row["selftest_at"] = format_selftest_ts(record) if record else ""
+            row["selftest_result"] = selftest_result_text(record) if record else ""
+            row["selftest_failed"] = selftest_failed_names(record) if record else ""
+            writer.writerow(row)
 
 
 def update_device_status(device, status, lan_ip="", log_msg="",
@@ -203,6 +211,89 @@ def update_ota_result(device, status, version="", note="", at=""):
     device["ota_version"] = version or ""
     device["ota_note"] = note or ""
     device["ota_at"] = at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def update_selftest(device, record, at=None):
+    """记录最近一次批量自动测试结果（覆盖旧记录，不影响其它状态）。"""
+    stored = dict(record or {})
+    if not stored.get("ts"):
+        stored["ts"] = at or int(time.time())
+    device["selftest"] = stored
+
+
+def format_selftest_ts(record):
+    """把记录里的 epoch 秒格式化成可读时间；缺失/非法返回空串。"""
+    ts = (record or {}).get("ts")
+    try:
+        return datetime.fromtimestamp(int(ts)).strftime("%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError, OSError):
+        return ""
+
+
+def selftest_result_text(record):
+    """一条结论文案：通过 4/4 / 失败 2/13 / 不可达 / 已取消 / 未测。"""
+    if not record:
+        return "未测"
+    error = (record.get("error") or "").strip()
+    summary = record.get("summary") or {}
+    if error:
+        return error
+    if summary.get("ok"):
+        return f"通过 {summary.get('pass', 0)}/{summary.get('total', 0)}"
+    return f"失败 {summary.get('fail', 0)}/{summary.get('total', 0)}"
+
+
+def selftest_failed_names(record):
+    """失败项名称，用中文分号连接。"""
+    if not record:
+        return ""
+    return "；".join(
+        item.get("name") or item.get("id") or ""
+        for item in record.get("items") or []
+        if item.get("status") == "fail")
+
+
+def export_selftest_json(devices, filepath):
+    """导出每台车的最近一次自动测试（含完整 items/steps）。"""
+    rows = []
+    for device in devices or []:
+        record = device.get("selftest")
+        if not record:
+            continue
+        rows.append({
+            "name": device.get("ap_name", ""),
+            "ip": device.get("lan_ip", ""),
+            "mac": device.get("mac", ""),
+            "version": device.get("car_version", ""),
+            "selftest": record,
+        })
+    with open(filepath, "w", encoding="utf-8") as handle:
+        json.dump(rows, handle, ensure_ascii=False, indent=2)
+
+
+def export_selftest_csv(devices, filepath):
+    """导出自动测试汇总 CSV（每车一行）。"""
+    with open(filepath, "w", newline="", encoding="utf-8-sig") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["名称", "IP", "MAC", "版本", "测试时间", "档位",
+                         "结论", "通过数", "失败数", "失败项"])
+        for device in devices or []:
+            record = device.get("selftest")
+            if not record:
+                continue
+            summary = record.get("summary") or {}
+            writer.writerow([
+                device.get("ap_name", ""),
+                device.get("lan_ip", ""),
+                device.get("mac", ""),
+                record.get("version") or device.get("car_version", ""),
+                format_selftest_ts(record),
+                record.get("mode", ""),
+                selftest_result_text(record),
+                summary.get("pass", 0),
+                summary.get("fail", 0),
+                selftest_failed_names(record),
+            ])
 
 
 def write_log(message):
