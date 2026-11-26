@@ -177,6 +177,25 @@ class BootstrapScriptTest(unittest.TestCase):
         self.assertIn("chmod 755", script)
         self.assertNotIn("exec ", script)
 
+    def test_captures_update_output(self):
+        # --update 的输出原来被 install.sh 丢到 /dev/null，失败时无从排查；
+        # 现在要落到板上的日志文件里。
+        script = ota_service.build_bootstrap_script(
+            "10.0.0.1", 18080, "/t/ab12cd34ef56/pk9", 52343673, "deadbeef" * 8)
+        self.assertIn("ota-update.log", script)
+
+    def test_relaunches_service_when_capp_down(self):
+        # --update 失败时 stop_service 已杀掉 init.sh 守护和 aka-capp，
+        # 没有兜底就会「服务全死、只剩热点，必须断电重启」。
+        # bootstrap 必须在 capp 没起来时重新拉起 init.sh。
+        script = ota_service.build_bootstrap_script(
+            "10.0.0.1", 18080, "/t/ab12cd34ef56/pk9", 52343673, "deadbeef" * 8)
+        self.assertIn("[a]ka-capp", script)        # 检测 capp 是否在跑
+        self.assertIn('"$DIR/init.sh"', script)    # 兜底拉起守护脚本
+        # 兜底必须在 --update 返回之后（即失败路径）才执行
+        self.assertGreater(script.index('"$DIR/init.sh"'),
+                           script.index('"$TMP" --update'))
+
 
 class PackageServerTest(unittest.TestCase):
     def setUp(self):

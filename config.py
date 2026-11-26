@@ -65,6 +65,15 @@ ROBOT_IP_WAIT_TIMEOUT = 15
 # /api/wifi/connect 返回 408 后，等待车拿到真实内网 IP 的时长（秒）；
 # 超时仍没拿到才重新下发配置
 ROBOT_CONNECT_WAIT_TIMEOUT = 20
+# 配网后确认 IP 稳定：轮询 /api/system/info，连续 N 次读到同一地址才算数
+IP_CONFIRM_TIMEOUT = 12
+IP_CONFIRM_INTERVAL = 1.0
+IP_CONFIRM_STABLE_COUNT = 2
+# 「IP 校正」：电脑连回教室 WiFi 后先等 DHCP 就绪，再扫 /24
+IP_FIX_SETTLE_SECONDS = 4
+IP_FIX_SCAN_WORKERS = 48
+IP_FIX_TCP_TIMEOUT = 0.6
+IP_FIX_INFO_TIMEOUT = 2
 # 「验证连接」单台小车的 HTTP 探测超时（秒）
 ROBOT_VERIFY_TIMEOUT = 3
 # 「验证连接」并发探测台数

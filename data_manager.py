@@ -35,6 +35,8 @@ def create_default_device(ap_name):
         "ota_version": "",
         "ota_note": "",
         "ota_at": "",
+        "ip_fix_at": "",
+        "ip_fix_note": "",
         "last_log": f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} 扫描发现设备",
     }
 
@@ -117,7 +119,7 @@ def export_csv(devices, filepath):
                         "reachable", "reachable_note",
                         "checked_at", "car_version", "car_version_at",
                         "ota_status", "ota_version", "ota_note",
-                        "ota_at", "last_log"],
+                        "ota_at", "ip_fix_at", "ip_fix_note", "last_log"],
             extrasaction="ignore",
         )
         writer.writeheader()
@@ -187,6 +189,12 @@ def update_car_version(device, version, at=""):
         return
     device["car_version"] = version
     device["car_version_at"] = at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def update_ip_fix(device, note, at=""):
+    """记录一次 IP 校正结果（不影响配网/在线/OTA 状态）。"""
+    device["ip_fix_note"] = (note or "").strip()
+    device["ip_fix_at"] = at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def update_ota_result(device, status, version="", note="", at=""):

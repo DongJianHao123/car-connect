@@ -21,6 +21,9 @@ Windows 桌面工具（Python + Flet）。老师只需选中教室 WiFi、点一
      不再参与批量/重试，记录里保留「已忽略」状态；再点一次恢复。
    - 如果小车**配网前已经连着教室 WiFi**，工具会跳过扫描/下发，只记录它的 IP 和 MAC，
      结果里标注「已在线」。
+   - 配网成功即自动记录设备 MAC、固件版本与在线状态；配网后会对 IP 做稳定确认，批量
+     结束再按 MAC 自动校正一轮。设备卡片右侧的复制按钮可一键复制内网 IP，详情里可复制
+     IP / MAC；工具栏「校正 IP」可随时手动复核（电脑需连着教室 WiFi）。
    - 成功配网后设备会记住**已配 WiFi**（`configured_ssid`）。之后换到另一个 WiFi，
      直接选新 WiFi 再点批量配网即可：目标 WiFi 与记录不同（或老记录没有该字段）的车
      会自动重新配网，不需要清空记录。
@@ -102,14 +105,21 @@ python build_exe.py     # 或双击 build_exe.cmd
    连接后会复核当前 SSID 确实是这台小车（防止 Windows 自动重连抢回教室 WiFi）
 2. 强制刷新本机 DHCP 租约（`ipconfig /release` + `/renew`），等拿到 `192.168.4.x`
    小车网段地址（旧租约会被丢弃），再探测小车 HTTP 服务（TCP 80）
-3. 读取设备信息：`/api/system/info` 的 AP 网卡 MAC（wlan0）
+3. 读取设备信息：`/api/system/info` 的 AP 网卡 MAC（wlan0）与固件版本
+   （`/api/ota/version`）——配网成功一台就顺带记下 MAC、版本和在线状态，不必再点
+   「验证连接」
 4. **预检是否已在线**：`/api/wifi/status` 若显示小车已连着目标 WiFi 且拿到真实内网 IP，
    直接记录 IP、标记「已在线」，跳过第 5-7 步
 5. 请求小车扫描周边 WiFi（扫描两遍，以第二遍为准），确认目标 WiFi 在小车可见范围内
 6. `POST /api/wifi/connect` 下发教室 WiFi 的 SSID 和密码
-7. 如果小车返回「获取中...」，轮询 `/api/wifi/ip` 直到拿到真实内网 IP
+7. **确认稳定 IP**：`/api/wifi/connect` 只要关联成功就会返回，带回的 IP 可能还是旧地址
+   （见下文「IP 复制与校正」）。工具仍经小车热点轮询 `/api/system/info`，**连续两次读到
+   同一个合法内网 IP** 才记账（默认最多等 `IP_CONFIRM_TIMEOUT` 12 秒）；拿不到稳定值就
+   先记接口返回值，并标注「未确认」
 8. 断开小车热点，进入下一台；全部结束后本机连回教室 WiFi，再逐台 `ping + arp` 反查
    目标网络里的 MAC（wlan1），存为「内网 MAC」（尽力而为，取不到不影响结果）
+9. **自动校正 IP**：连回教室网络后，按设备 wlan0 MAC 再核一轮（先直探记录的 IP，找不到
+   再扫同 /24），确认/改正各车 IP 并刷新在线状态；结果写进卡片与详情（尽力而为）
 
    > `/api/wifi/connect` 返回 408 时，车可能仍在关联目标 WiFi：工具先轮询
    > `/api/wifi/ip` 最多 `ROBOT_CONNECT_WAIT_TIMEOUT`（默认 20 秒），拿到真实 IP 即
@@ -117,6 +127,14 @@ python build_exe.py     # 或双击 build_exe.cmd
 
 单台车总时限 `PER_DEVICE_TIMEOUT`（默认 120 秒），超时跳过，不阻塞整批。
 被「忽略」的设备不会进入上述任何步骤。
+
+### IP 复制与校正
+
+- 批量配网接口返回的 IP 可能滞后（车机在“仅关联成功”时就回包，之后 DHCP 还会变），
+  工具会在配网后轮询车机 `/api/system/info` 确认稳定 IP，批量结束再按设备 MAC 自动校正一轮。
+- 设备卡片右侧复制按钮可一键复制内网 IP；设备详情里可复制 IP / MAC。
+- 工具栏「校正 IP」可随时手动复核（电脑需连着教室 WiFi）。
+- 配网成功即自动记录设备 MAC、固件版本与在线状态。
 
 ## 小车接口对接（固件 capp `/api/wifi/*`）
 
@@ -158,6 +176,11 @@ SSID 中的中文：旧固件返回 `\xHH` 转义，`car_api.decode_ssid` 会还
 | `OTA_PREFLIGHT_TIMEOUT` / `OTA_UPLOAD_TIMEOUT` | 预检读版本超时 / 推送脚本超时（秒） | `3` / `30` |
 | `OTA_VERSION_CONFIRM_DELAY` / `OTA_MAX_WORKERS` | 版本确认复核等待（秒）/ 默认并发 | `5` / `1` |
 | `ROBOT_CONNECT_WAIT_TIMEOUT` | `/api/wifi/connect` 返回 408 后等待真实 IP 的时长（秒） | `20` |
+| `IP_CONFIRM_TIMEOUT` / `IP_CONFIRM_INTERVAL` | 配网后确认稳定 IP 的最长等待（秒）/ 轮询间隔（秒） | `12` / `1.0` |
+| `IP_CONFIRM_STABLE_COUNT` | 连续读到多少次同一 IP 才算稳定 | `2` |
+| `IP_FIX_SETTLE_SECONDS` | 电脑连回教室 WiFi 后、开始校 IP 前等待 DHCP 就绪（秒） | `4` |
+| `IP_FIX_SCAN_WORKERS` / `IP_FIX_TCP_TIMEOUT` | 扫 /24 的并发数 / 单 IP TCP 探测超时（秒） | `48` / `0.6` |
+| `IP_FIX_INFO_TIMEOUT` | 读 `/api/system/info` 单台超时（秒） | `2` |
 | `OTA_TRANSFER_EVENT_STEP` / `OTA_TRANSFER_LOG_STEP` | 卡片进度事件步长 / 拉包日志步长（%） | `2` / `10` |
 | `OTA_BOOT_CHECK_AFTER` | 推送后开始读车侧 boot 日志的秒数（失败快速判定） | `10` |
 | `CLOUD_OTA_CHECK_URL` / `CLOUD_OTA_TIMEOUT` | 云端 featured 版本接口 / 查询超时（秒） | featured / `15` |
@@ -194,6 +217,13 @@ SSID 中的中文：旧固件返回 `\xHH` 转义，`car_api.decode_ssid` 会还
   没有重新下发配置，属于正常且更快的路径。
 - **「内网 MAC」显示未获取**：MAC 是通过 `ping + arp` 反查的，需要这台电脑与小车在
   同一教室网络、且小车刚好完成 DHCP；不影响配网本身，重新扫描/重试后通常会补上。
+- **配网成功但记录的 IP 和实际不一致 / 过几秒又变了**：车机在“仅关联成功”时就回包，
+  之后 DHCP 续租、地址冲突检测还会改地址。工具已改用 `/api/system/info` 连续两次确认
+  稳定 IP，批量结束还会按 MAC 自动校正一轮；仍不确定时可点工具栏「校正 IP」手动复核
+  （需连着教室 WiFi）。
+- **点「校正 IP」提示电脑不在教室 WiFi**：先把电脑连回教室网络；工具只扫记录 IP 所在
+  的 /24 网段，跨网段的小车会显示「未找到」。
+- **复制按钮是灰的**：该设备还没有有效内网 IP（未配网或配对失败），先完成一次配网。
 - **点「验证连接」提示没有可验证设备**：记录里还没有有效内网 IP，需要先完成一次配网。
 - **验证结果全是离线**：先确认电脑连着的是**教室 WiFi**（不是小车热点）；小车没开机、
   换了 IP（DHCP 重新分配）或不在同一网络都会判为离线，重新配网一次即可刷新 IP。
@@ -214,6 +244,7 @@ SSID 中的中文：旧固件返回 `\xHH` 转义，`car_api.decode_ssid` 会还
 | `car_api.py` | 小车 HTTP 接口（扫描/下发/查 IP、SSID 解码） |
 | `batch_service.py` | 批量编排：本地校验、单台流程、超时与自动重试 |
 | `verify_service.py` | 连接验证：并发只读探测记录里的内网 IP，更新在线状态 |
+| `ip_fix_service.py` | IP 校正：直探记录 IP，失败再扫同 /24，按 wlan0 MAC 匹配出真实地址 |
 | `locate_service.py` | 找车：让指定小车的夹爪舵机开合两次（只走 preview 接口） |
 | `ota_service.py` | 批量 OTA 编排：候选筛选、PC 升级源、引导脚本、单台状态机 |
 | `ota_package.py` | 升级包：sha256、包内版本解析、URL 下载 |
@@ -221,7 +252,7 @@ SSID 中的中文：旧固件返回 `\xHH` 转义，`car_api.decode_ssid` 会还
 | `gui_flet.py` | Flet 界面（设备列表、日志、结果汇总弹窗） |
 | `main.py` | 程序入口 |
 | `build_exe.py` / `build_exe.cmd` | 打包单文件 exe |
-| `tests/` | 纯逻辑单元测试（SSID 解码、输入校验、ipconfig/ARP 解析、已在线判断、设备合并、扫描轮询、WLAN API 读取回退、目标 WiFi 变更筛选、连接验证、找车夹爪序列） |
+| `tests/` | 纯逻辑单元测试（SSID 解码、输入校验、ipconfig/ARP 解析、已在线判断、设备合并、扫描轮询、WLAN API 读取回退、目标 WiFi 变更筛选、连接验证、IP 稳定确认/校正、找车夹爪序列） |
 | `logo.png` / `logo.ico` | 程序图标 |
 
 ## 测试

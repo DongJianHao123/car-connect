@@ -87,6 +87,55 @@ def _wait_robot_ip(robot_ip, log, timeout=None, timeout_message=None):
     return ""
 
 
+def is_lan_ip(ip):
+    """是否是可用于访问小车的内网 IP（排除 AP 自身地址、占位值、链路本地）。"""
+    ip = (ip or "").strip()
+    if not ip or ip == _AP_SELF_IP or ip == IP_PENDING_TEXT:
+        return False
+    return not ip.startswith("169.254.")
+
+
+def wait_stable_ip(robot_ip=None, log_callback=None, timeout=None,
+                   interval=None, stable_count=None):
+    """
+    轮询 /api/system/info，等小车报出一个稳定的内网 IP。
+
+    /api/wifi/connect 在 wpa_state=COMPLETED（仅关联成功）时就返回，可能带回上一次
+    连接残留的 static 地址；/api/system/info 用的是 detect_local_ip()（只认 DHCP
+    dynamic 地址，地址不明时返回空），所以这里的非空值才可信。连续 stable_count
+    次读到同一个值才返回；超时返回空串。
+    """
+    def log(msg):
+        if log_callback:
+            log_callback(msg)
+
+    if timeout is None:
+        timeout = config.IP_CONFIRM_TIMEOUT
+    if interval is None:
+        interval = config.IP_CONFIRM_INTERVAL
+    if stable_count is None:
+        stable_count = config.IP_CONFIRM_STABLE_COUNT
+    stable_count = max(1, int(stable_count))
+
+    deadline = time.time() + timeout
+    last_ip, streak = "", 0
+    while time.time() < deadline:
+        ip = (get_system_info(robot_ip).get("ip") or "").strip()
+        if is_lan_ip(ip):
+            if ip == last_ip:
+                streak += 1
+            else:
+                last_ip, streak = ip, 1
+            if streak >= stable_count:
+                log(f"  小车内网 IP 已稳定: {ip}")
+                return ip
+        else:
+            last_ip, streak = "", 0
+        time.sleep(interval)
+    log(f"  {timeout} 秒内未确认稳定内网 IP")
+    return ""
+
+
 def get_wifi_status(robot_ip=None):
     """
     查询小车当前连接的 WiFi 与 IP（判断“配网前已在线”用）

@@ -67,6 +67,7 @@ def build_bootstrap_script(pc_ip, port, url_path, package_size, sha256):
         'LOCK="$OTA/aka-ota-lock"\n'
         'TMP="$OTA/ota-dl.tmp"\n'
         'BOOT_LOG="$DIR/static/__ota_boot.log"\n'
+        'UPD_LOG="$OTA/ota-update.log"\n'
         "trap 'rm -f \"$LOCK\"' EXIT\n"
         'echo "start $(date)" > "$BOOT_LOG" 2>/dev/null\n'
         'rm -f "$TMP"\n'
@@ -78,8 +79,17 @@ def build_bootstrap_script(pc_ip, port, url_path, package_size, sha256):
         f'[ "$(sha256sum "$TMP" | cut -d\' \' -f1)" = "{sha256}" ]'
         ' || { echo "sha256 mismatch" >> "$BOOT_LOG"; exit 1; }\n'
         'chmod 755 "$TMP"\n'
-        '"$TMP" --update && echo "install ok" >> "$BOOT_LOG"\n'
+        # --update 的输出留在板上（原来被 install.sh 丢到 /dev/null，失败时无从排查）
+        '"$TMP" --update > "$UPD_LOG" 2>&1 && echo "install ok" >> "$BOOT_LOG"\n'
         'rc=$?\n'
+        # 兜底：--update 失败时 stop_service 已经把 init.sh（守护）和 aka-capp 都杀了，
+        # 没人会把 capp 拉回来 —— 现场表现是「升级后半死：服务全无、只剩热点，必须断电」。
+        # 这里若发现 capp 没在跑就重新拉起守护脚本。（成功时 --update 会 exec init.sh，
+        # 这一行会一直阻塞到 init.sh 退出，所以兜底只在失败路径才真正执行。）
+        'if ! ps w 2>/dev/null | grep -q "[a]ka-capp"; then\n'
+        '  echo "update rc=$rc capp 未运行，重新拉起服务" >> "$BOOT_LOG"\n'
+        '  ( "$DIR/init.sh" >/dev/null 2>&1 & )\n'
+        'fi\n'
         'rm -f "$TMP"\n'
         'exit $rc\n'
     )

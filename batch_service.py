@@ -7,6 +7,8 @@ import config
 import wifi_manager
 import data_manager
 import car_api
+import ip_fix_service
+import ota_package
 
 # 固件接口拒绝的密码字符（英文双引号 + ASCII 控制字符）
 _INVALID_PASSWORD_CHARS = '"'
@@ -124,10 +126,20 @@ def _process_device(device, target_ssid, target_password, deadline, log):
         log(f"  设备 MAC: {mac}")
     check_deadline()
 
+    # 固件版本（老固件可能没有该接口）
+    version = ota_package.normalize_version(
+        (car_api.get_ota_version() or {}).get("version") or "")
+    if version:
+        data_manager.update_car_version(device, version)
+        log(f"  固件版本: {version}")
+    check_deadline()
+
     # 预检：小车是否已连着目标 WiFi（是则跳过配网，只记录 IP）
     status = car_api.get_wifi_status()
     if is_online_for_target(status, target_ssid):
         log(f"  小车已在目标 WiFi，跳过配网（当前 IP: {status['ip']}）")
+        data_manager.update_reachability(
+            device, True, note="配网时确认（已在目标 WiFi）")
         return {"ip": status["ip"], "was_online": True}
     check_deadline()
 
@@ -152,6 +164,19 @@ def _process_device(device, target_ssid, target_password, deadline, log):
         log_callback=log,
     )
     check_deadline()
+
+    # 接口在“仅关联成功”时就返回，可能带回旧地址：再等它稳定一次
+    stable_ip = car_api.wait_stable_ip(log_callback=log)
+    if stable_ip:
+        if stable_ip != lan_ip:
+            log(f"  IP 已稳定为 {stable_ip}（接口当时返回 {lan_ip}）")
+        lan_ip = stable_ip
+        data_manager.update_reachability(
+            device, True, note="配网时经小车热点确认")
+    else:
+        log("  未能确认稳定 IP，先记录接口返回值")
+        data_manager.update_ip_fix(device, "未确认（接口返回值未经稳定校验）")
+
     log(f"  小车返回内网 IP: {lan_ip}")
     return {"ip": lan_ip, "was_online": False}
 
@@ -331,8 +356,17 @@ def run_batch(devices, target_ssid, target_password,
         if on_status:
             on_status("正在查询各车内网 MAC...")
         _resolve_lan_macs(pending, log)
+        # 配网接口返回的 IP 可能滞后/过期：连回教室网络后按 MAC 再核一遍
+        if on_status:
+            on_status("正在按 MAC 校正各车 IP...")
+        ip_fix_service.fix_devices(
+            pending,
+            on_log=log,
+            on_device_done=on_device_done,
+            cancel_check=cancel_check,
+        )
     except Exception as e:
-        log(f"本机连接目标 WiFi 失败，跳过内网 MAC 获取: {e}")
+        log(f"本机连接目标 WiFi 失败，跳过内网 MAC 获取与 IP 校正: {e}")
 
     if on_complete:
         on_complete(success_count, fail_count, online_count)

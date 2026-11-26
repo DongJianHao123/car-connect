@@ -20,6 +20,7 @@ import ota_package
 import ota_service
 import cloud_ota
 import locate_service
+import ip_fix_service
 
 
 def report_errors(method):
@@ -96,6 +97,7 @@ class CarConnectApp:
         self.batch_btn = None
         self.retry_btn = None
         self.verify_btn = None
+        self.fix_btn = None
         self.stop_btn = None
         self.export_btn = None
         self.clear_btn = None
@@ -303,12 +305,15 @@ class CarConnectApp:
                 "· 中途点「停止」：当前这台跑完/超时后停止后续设备。",
                 "· 配网期间本机会在教室 WiFi 和小车热点之间来回切换，暂时无法上网，"
                 "结束后会自动连回教室 WiFi。",
+                "· 配网成功后会顺带记录设备 MAC、固件版本与在线状态，不必再点验证。",
             ]),
             ft.Divider(height=1),
 
-            section("验证连接 / 批量 OTA / 找车（可选）", [
+            section("验证连接 / 校正 IP / 批量 OTA / 找车（可选）", [
                 "· 验证连接：电脑连着教室 WiFi 时，并发只读探测每台车的内网 IP，"
                 "卡片显示在线/离线；只读探测，不改小车 WiFi 配置。",
+                "· 校正 IP：按设备 MAC 复核每台车的真实内网 IP（配网接口返回的 IP"
+                "可能滞后，批量结束会自动跑一轮）；卡片右侧按钮可一键复制 IP。",
                 "· 批量 OTA：选升级包（本地文件或 URL），逐台推送升级，可调并发 1-5。"
                 "首次使用需放行防火墙入站 TCP 18080。",
                 "· 找车：让指定小车夹爪开合两次，便于在一堆车里找到它。",
@@ -498,6 +503,13 @@ class CarConnectApp:
             on_click=lambda e: self._on_verify_connect(),
         )
 
+        self.fix_btn = ft.OutlinedButton(
+            content=ft.Text("校正 IP"),
+            icon=ft.Icons.FIND_REPLACE,
+            tooltip="按设备 MAC 复核各车内网 IP（电脑需连着教室 WiFi）",
+            on_click=lambda e: self._on_fix_ip(),
+        )
+
         self.ota_btn = ft.OutlinedButton(
             content=ft.Text("批量 OTA"),
             icon=ft.Icons.SYSTEM_UPDATE_ALT,
@@ -533,6 +545,7 @@ class CarConnectApp:
                     self.batch_btn,
                     self.retry_btn,
                     self.verify_btn,
+                    self.fix_btn,
                     self.ota_btn,
                     self.stop_btn,
                     ft.Divider(height=1),
@@ -740,6 +753,15 @@ class CarConnectApp:
             on_click=lambda e, d=device: self._on_toggle_ignore(d),
         )
 
+        copy_ip = (lan_ip or "").strip() if not ignored else ""
+        copy_btn = ft.IconButton(
+            icon=ft.Icons.CONTENT_COPY,
+            tooltip="复制内网 IP" if copy_ip else "暂无内网 IP",
+            icon_size=18,
+            disabled=not copy_ip,
+            on_click=lambda e, ip=copy_ip: self._copy_text(ip, "内网 IP"),
+        )
+
         # 找车只需小车回一次 HTTP（毫秒级），夹爪开合是后台动画：不长时间禁用按钮，
         # 只用橙色图标表示「开合中」，避免车早已响应、按钮却还灰着。
         finding = device["ap_name"] in self._finding
@@ -763,6 +785,7 @@ class CarConnectApp:
                 content=ft.Row([
                     left_bar,
                     clickable,
+                    copy_btn,
                     find_btn,
                     ignore_btn,
                 ], spacing=0),
@@ -897,12 +920,26 @@ class CarConnectApp:
             ft.Text(f"目标版本: {device.get('ota_version') or '无'}", size=14),
             ft.Text(f"OTA 时间: {device.get('ota_at') or '无'}", size=14),
             ft.Text(f"OTA 说明: {device.get('ota_note') or '无'}", size=14),
+            ft.Text(f"IP 校正: {device.get('ip_fix_note') or '未校正'}", size=14),
+            ft.Text(f"校正时间: {device.get('ip_fix_at') or '无'}", size=14),
             ft.Text(f"最近日志: {device.get('last_log', '无')}", size=14),
+            ft.Row([
+                ft.TextButton(
+                    content=ft.Text("复制 IP"),
+                    on_click=lambda e, t=device.get("lan_ip"):
+                    self._copy_text(t or "", "内网 IP"),
+                ),
+                ft.TextButton(
+                    content=ft.Text("复制 MAC"),
+                    on_click=lambda e, t=device.get("mac"):
+                    self._copy_text(t or "", "设备 MAC"),
+                ),
+            ]),
         ], spacing=8, tight=True, scroll=ft.ScrollMode.AUTO)
 
         dialog = ft.AlertDialog(
             title=ft.Text("设备详情"),
-            # 17 行信息在 500px 高的窗口里会溢出：给内容限高并允许滚动
+            # 19 行信息在 500px 高的窗口里会溢出：给内容限高并允许滚动
             content=ft.Container(width=460, height=360, content=detail_content),
             actions=[
                 ft.TextButton(
@@ -987,7 +1024,7 @@ class CarConnectApp:
     def _set_buttons_state_ui(self, enabled):
         controls = [
             self.scan_btn, self.load_history_btn, self.batch_btn,
-            self.retry_btn, self.verify_btn, self.ota_btn,
+            self.retry_btn, self.verify_btn, self.fix_btn, self.ota_btn,
             self.export_btn, self.clear_btn, self.ssid_dropdown,
             self.password_field, self.scan_wifi_btn,
         ]
@@ -1002,13 +1039,35 @@ class CarConnectApp:
         """扫描期间只禁用会与扫描结果冲突的操作，导出/查看/输入仍可用。"""
         controls = [
             self.scan_btn, self.load_history_btn, self.batch_btn,
-            self.retry_btn, self.verify_btn, self.ota_btn,
+            self.retry_btn, self.verify_btn, self.fix_btn, self.ota_btn,
             self.clear_btn, self.scan_wifi_btn,
         ]
         for c in controls:
             c.disabled = scanning
         self.scan_wifi_btn.disabled = scanning or self._scanning_target
         self._push(*controls)
+
+    # ==================== 剪贴板 ====================
+
+    def _copy_text(self, text, label="内容"):
+        """复制到系统剪贴板；完成后 SnackBar 提示。任意线程可调。"""
+        text = (text or "").strip()
+        if not text:
+            self._show_snackbar(f"没有可复制的{label}")
+            return
+
+        async def do_copy():
+            try:
+                await self.page.clipboard.set(text)
+                self._show_snackbar_ui(f"{label}已复制: {text}")
+            except Exception as ex:
+                data_manager.write_log(f"[复制失败] {label} {text}: {ex}")
+
+        try:
+            self.page.run_task(do_copy)
+        except Exception as ex:
+            # 无 session 的冒烟/测试环境
+            data_manager.write_log(f"[复制不可用] {label} {text}: {ex}")
 
     # ==================== SnackBar ====================
 
@@ -1327,6 +1386,74 @@ class CarConnectApp:
     def _on_retry_from_dialog(self, e):
         self._close_dialog()
         self._on_retry_failed()
+
+    # ==================== 事件: 校正 IP ====================
+
+    @report_errors
+    def _on_fix_ip(self):
+        targets = ip_fix_service.select_fixable(self.devices)
+        if not targets:
+            self._show_snackbar("没有可校正的设备（需要先配网成功并拿到设备 MAC）")
+            return
+        local_ip = wifi_manager.get_interface_ip()
+        if not local_ip:
+            self._show_snackbar("电脑未连接 WiFi，无法校正", is_error=True)
+            return
+        if local_ip.startswith("192.168.4."):
+            self._show_snackbar("电脑当前连着小车热点，请先连接教室局域网 WiFi", is_error=True)
+            return
+        self._start_fix_ip(local_ip, len(targets))
+
+    def _start_fix_ip(self, local_ip, total):
+        self._set_buttons_state(False)
+        self.stop_btn.visible = True
+        self.is_running = True
+        self.is_cancelled = False
+        self.status_text.value = "正在校正 IP..."
+        self.progress_bar.value = 0
+        self.progress_bar.visible = True
+        self._log(f"开始校正 IP（本机 IP: {local_ip}，共 {total} 台）")
+        self._push(self.stop_btn, self.status_text, self.progress_bar)
+
+        def fix_worker():
+            try:
+                summary = ip_fix_service.fix_devices(
+                    self.devices,
+                    on_device_done=lambda d: self._on_verify_device_done(d),
+                    on_log=lambda msg: self._on_batch_log(msg),
+                    on_progress=lambda cur, t: self._on_progress(cur, t),
+                    cancel_check=lambda: self.is_cancelled,
+                )
+            except Exception as ex:
+                self._report_error("校正 IP", ex)
+                summary = {"confirmed": 0, "corrected": 0,
+                           "not_found": 0, "skipped": 0}
+            self._on_fix_ip_complete(summary)
+
+        threading.Thread(target=fix_worker, daemon=True).start()
+
+    def _on_fix_ip_complete(self, summary):
+        self.is_running = False
+        self.is_cancelled = False
+        data_manager.save_devices(self.devices)
+        self._ui(self._apply_fix_ip_complete_ui, summary)
+
+    def _apply_fix_ip_complete_ui(self, summary):
+        self._set_buttons_state_ui(True)
+        self.stop_btn.visible = False
+        self.stop_btn.disabled = False
+        self.progress_bar.value = 0
+        self.progress_bar.visible = False
+        self.status_text.value = "就绪"
+        self._push(self.stop_btn, self.progress_bar, self.status_text)
+        self._refresh_device_list_ui()
+        msg = (f"IP 校正完成：确认 {summary.get('confirmed', 0)} 台，"
+               f"校正 {summary.get('corrected', 0)} 台，"
+               f"未找到 {summary.get('not_found', 0)} 台")
+        if summary.get("skipped"):
+            msg += f"，跳过 {summary['skipped']} 台"
+        self._log(msg)
+        self._show_snackbar_ui(msg)
 
     # ==================== 事件: 验证连接 ====================
 
