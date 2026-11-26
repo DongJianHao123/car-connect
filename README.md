@@ -70,6 +70,15 @@ Windows 桌面工具（Python + Flet）。老师只需选中教室 WiFi、点一
      提示检查防火墙 18080 与网络，不再空等 900 秒。
    - 未放行防火墙时第一台会很快失败（版本未变），车侧日志通常是 `download failed`。
 
+7. **批量自动测试（可选）**：电脑连着教室 WiFi 时，点「批量测试」，默认「安全档」
+   （不动轮子：摄像头取帧/关闭、舵机摆动后恢复、WiFi 扫描），勾选「完整档」会额外
+   跑 8 组行驶动作和自动抓网球（请把网球放在小车正前方 30–60cm、移开障碍物）。
+   并发默认 3 台（可调 1-5）。全程 API 判定、无人值守：动作失败会立即停止并跳过其余
+   动作与抓球，摄像头/舵机/WiFi 继续。每台车完成后结果写入 `device_record.json`，
+   卡片显示 `✅ 4/4` / `❌ 2/13` / `⛔ 不可测` 小标；详情里有逐项状态与「导出本车 JSON」；
+   批次结束弹窗汇总并可导出批次 JSON/CSV。测试截图保存在 exe 同目录
+   `selftest_snapshots/`。
+
 ## 使用环境
 
 - Windows 10/11，带无线网卡的笔记本
@@ -186,6 +195,10 @@ SSID 中的中文：旧固件返回 `\xHH` 转义，`car_api.decode_ssid` 会还
 | `CLOUD_OTA_CHECK_URL` / `CLOUD_OTA_TIMEOUT` | 云端 featured 版本接口 / 查询超时（秒） | featured / `15` |
 | `FIND_CAR_TIMEOUT` | 「找车」单次 HTTP 请求超时（秒） | `3` |
 | `FIND_CAR_STEP_DELAY` / `FIND_CAR_TOGGLES` | 夹爪相邻动作间隔（秒）/ 开合次数（1 次 = 开→合） | `0.6` / `2` |
+| `SELFTEST_CONCURRENCY` / `SELFTEST_SPEED` | 批量测试默认并发 / 行驶动作速度（%） | `3` / `30` |
+| `SELFTEST_PROBE_TIMEOUT` / `SELFTEST_CAR_DEADLINE_SAFE` / `SELFTEST_CAR_DEADLINE_FULL` | 探测超时 / 安全档、完整档单台总时限（秒） | `3` / `120` / `900` |
+| `SELFTEST_SNAPSHOT_MIN_BYTES` / `SELFTEST_SNAPSHOT_DIR` | 快照判有画面的最小字节 / 截图目录 | `10240` / `selftest_snapshots` |
+| `SELFTEST_DEMO_TIMEOUT` / `SELFTEST_DEMO_PARAMS` | 抓球轮询上限（秒）/ 默认参数 | `90` / `300,25,25` |
 
 ## 常见问题
 
@@ -234,6 +247,12 @@ SSID 中的中文：旧固件返回 `\xHH` 转义，`car_api.decode_ssid` 会还
 - **提示「固件不支持 OTA 接口」**：小车固件过老（低于 0.6），需先手动升级一次。
 - **升级后车没回来**：用「验证连接」复查 IP 是否变化；失败详情里的 boot log 说明
   卡在下载（网络/防火墙）还是安装。
+- **批量测试提示「没有可测试的设备」**：需要有内网 IP 且未被忽略，先完成一次配网。
+- **某台车显示「⛔ 不可测」**：3 秒探测不通或底盘未连接（`motor.connected=false`），
+  悬停/详情可看原因；先确认电机驱动板连接与供电。
+- **某台车「❌」但不确定哪项失败**：点击卡片打开详情，「自动测试」区块列出逐项状态和错误。
+- **完整档抓球项被跳过（"未找到 tennis 模型"）**：车上 `demo/models/` 没有网球模型，
+  先用网页 Demo 页上传/配置；其余项照常执行。
 
 ## 文件说明
 
@@ -249,10 +268,12 @@ SSID 中的中文：旧固件返回 `\xHH` 转义，`car_api.decode_ssid` 会还
 | `ota_service.py` | 批量 OTA 编排：候选筛选、PC 升级源、引导脚本、单台状态机 |
 | `ota_package.py` | 升级包：sha256、包内版本解析、URL 下载 |
 | `cloud_ota.py` | 云端最新包：featured 查询、下载、按包内版本落盘/复用 |
+| `selftest_core.py` | 批量测试纯逻辑：两档项目定义、动作判定、快照校验、舵机摆动计划、汇总 |
+| `selftest_service.py` | 批量测试编排：线程池并发、每车串行流程、超时/取消/收尾、结果落库 |
 | `gui_flet.py` | Flet 界面（设备列表、日志、结果汇总弹窗） |
 | `main.py` | 程序入口 |
 | `build_exe.py` / `build_exe.cmd` | 打包单文件 exe |
-| `tests/` | 纯逻辑单元测试（SSID 解码、输入校验、ipconfig/ARP 解析、已在线判断、设备合并、扫描轮询、WLAN API 读取回退、目标 WiFi 变更筛选、连接验证、IP 稳定确认/校正、找车夹爪序列） |
+| `tests/` | 纯逻辑单元测试（SSID 解码、输入校验、ipconfig/ARP 解析、已在线判断、设备合并、扫描轮询、WLAN API 读取回退、目标 WiFi 变更筛选、连接验证、IP 稳定确认/校正、找车夹爪序列、批量自动测试计划/判定/编排（假客户端）） |
 | `logo.png` / `logo.ico` | 程序图标 |
 
 ## 测试
