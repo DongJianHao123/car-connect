@@ -88,7 +88,7 @@ class DataManagerSelftestTest(unittest.TestCase):
     def test_failed_names(self):
         record = {"items": [{"name": "摄像头取帧", "status": "fail",
                              "hint": "疑似摄像头故障"},
-                            {"name": "WiFi 扫描", "status": "pass"}]}
+                            {"name": "舵机往返", "status": "pass"}]}
         self.assertEqual(data_manager.selftest_failed_names(record),
                          "摄像头取帧（疑似摄像头故障）")
 

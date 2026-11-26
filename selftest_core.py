@@ -19,7 +19,6 @@ ITEM_NAMES = {
     "camera_off": "摄像头关闭",
     "demo_grab": "自动抓网球",
     "arm_roundtrip": "舵机往返",
-    "wifi_scan": "WiFi 扫描",
 }
 
 GROUPS = {
@@ -35,7 +34,6 @@ GROUPS = {
     "camera_off": "camera",
     "demo_grab": "demo",
     "arm_roundtrip": "arm",
-    "wifi_scan": "wifi",
 }
 
 # 8 行动作（7 组成对 + 抓取/放下），超时与网页端 core.ts 一致
@@ -74,13 +72,14 @@ MOTION_ROWS = [
     ]},
 ]
 
-# 基础档 = 最小移动验证（前进/后退 10cm + 左右转 90°）+ 摄像头/舵机/WiFi。
+# 基础档 = 最小移动验证（前进/后退 10cm + 左右转 90°）+ 摄像头/舵机。
 # 动作项一定要排在前面：动作失败后 _run_car 会把后续动作与自动抓球标记跳过，
-# 但摄像头/舵机/WiFi 仍继续测。
+# 但摄像头/舵机仍继续测。
+# 不含 WiFi 扫描：能下发测试说明网络本来就连得通，再测一遍没有意义。
 _SAFE_IDS = ["motion_move_cm", "motion_turn_90",
-             "camera_on", "camera_off", "arm_roundtrip", "wifi_scan"]
+             "camera_on", "camera_off", "arm_roundtrip"]
 _FULL_IDS = [row["id"] for row in MOTION_ROWS] + [
-    "camera_on", "camera_off", "demo_grab", "arm_roundtrip", "wifi_scan"]
+    "camera_on", "camera_off", "demo_grab", "arm_roundtrip"]
 
 
 def build_items(mode):

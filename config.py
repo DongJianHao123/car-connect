@@ -147,6 +147,8 @@ SELFTEST_CAR_DEADLINE_FULL = 900
 SELFTEST_SPEED = 30
 # 快照判「有画面」的最小 JPEG 字节数
 SELFTEST_SNAPSHOT_MIN_BYTES = 10240
+# 打开摄像头后等首帧的最长时间（秒，每秒轮询一次快照）
+SELFTEST_CAMERA_FRAME_WAIT = 8
 # 测试截图保存目录（与 exe 同目录）
 SELFTEST_SNAPSHOT_DIR = os.path.join(BASE_DIR, "selftest_snapshots")
 # 自动抓网球轮询上限（秒）

@@ -231,7 +231,7 @@ def format_selftest_ts(record):
 
 
 def selftest_result_text(record):
-    """一条结论文案：通过 4/4 / 失败 2/13 / 不可达 / 已取消 / 未测。"""
+    """一条结论文案：通过 5/5 / 失败 2/12 / 不可达 / 已取消 / 未测。"""
     if not record:
         return "未测"
     error = (record.get("error") or "").strip()

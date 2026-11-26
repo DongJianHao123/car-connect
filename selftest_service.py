@@ -17,7 +17,6 @@ MOTION_BY_ID = {row["id"]: row for row in selftest_core.MOTION_ROWS}
 
 # 失败时的疑似原因（写进 item["hint"]，详情/汇总/CSV 展示）
 HINT_ESP32 = "疑似 ESP32 固件未更新（不支持固定距离/角度指令）"
-HINT_WIFI = "疑似 WiFi 固件故障"
 HINT_CAMERA = "疑似摄像头故障"
 
 
@@ -104,15 +103,6 @@ class SelftestClient:
 
     def demo_stop(self):
         car_api.demo_stop(self.ip)
-
-    # ---- WiFi ----
-    def wifi_scan(self):
-        try:
-            data = car_api.scan_wifi_from_car(self.ip, log_callback=self.log)
-        except Exception as ex:
-            return {"ok": False, "list": [], "connected": "", "error": str(ex)}
-        return {"ok": True, "list": data.get("list") or [],
-                "connected": data.get("connected") or "", "error": ""}
 
     # ---- 舵机 ----
     def arm_read(self):
@@ -335,8 +325,6 @@ def _run_car(device, mode, client, log, on_item_done, cancel_check):
                 _run_demo(client, item, cancelled)
             elif definition["id"] == "arm_roundtrip":
                 arm_snapshot = _run_arm(client, item)
-            elif definition["id"] == "wifi_scan":
-                _run_wifi(client, item)
             emit(item)
     finally:
         try:
@@ -428,31 +416,47 @@ def _run_motion_row(client, item, row):
 def _run_camera_on(client, item, mac):
     started = time.time()
     open_result = client.camera_open()
+    open_error = open_result.get("error", "")
     item["steps"].append(_step("打开摄像头", open_result["ok"], 0,
-                               error=open_result.get("error", "")))
+                               error=open_error))
+    # 摄像头打开后要预热几秒才出画面（网页端也是等首帧 8s）：每秒抓一次快照
+    # 轮询，不能拿打开后的第一帧就判摄像头故障。
+    # open 失败也继续轮询：snapshot 接口内部同样会 ensure_camera，真机上出现过
+    # open 超时/500 但快照正常出图的情况，直接判故障会把好摄像头全标成坏的。
     frame_ok = False
     frame_error = ""
-    if open_result["ok"]:
+    detail = ""
+    attempts = 0
+    while True:
+        attempts += 1
         snap = client.snapshot()
         raw = selftest_core.decode_snapshot(snap["data"])
         body = snap["data"]
         frame_ok = (snap["ok"]
                     and len(raw) >= config.SELFTEST_SNAPSHOT_MIN_BYTES)
         detail = (f"{body.get('width', '?')}x{body.get('height', '?')}，"
-                  f"{len(raw)} 字节")
+                  f"{len(raw)} 字节，第 {attempts} 次")
         if frame_ok:
             path = save_snapshot(mac, raw, started)
             if path:
                 detail += f"，已保存 {os.path.basename(path)}"
-        else:
-            frame_error = snap.get("error") or "快照过小，可能没有画面"
-        item["steps"].append(_step("抓取一帧快照", frame_ok, 0,
-                                   detail=detail, error=frame_error))
-    ok = open_result["ok"] and frame_ok
-    item["status"] = "pass" if ok else "fail"
-    item["error"] = "" if ok else (
-        open_result.get("error") or frame_error or "未取到有效画面")
-    if not ok:
+            break
+        frame_error = snap.get("error") or "快照过小，可能没有画面"
+        if attempts >= config.SELFTEST_CAMERA_FRAME_WAIT:
+            break
+        client.sleep(1)
+    item["steps"].append(_step("抓取一帧快照", frame_ok, 0,
+                               detail=detail, error=frame_error))
+    # 判定只看能不能取到画面：open 接口偶发失败时，snapshot 会自己把摄像头拉起。
+    item["status"] = "pass" if frame_ok else "fail"
+    if frame_ok:
+        item["error"] = ""
+    else:
+        parts = []
+        if not open_result["ok"]:
+            parts.append(f"打开摄像头失败：{open_error or '接口无响应'}")
+        parts.append(frame_error or "未取到有效画面")
+        item["error"] = "；".join(parts)
         item["hint"] = HINT_CAMERA
     item["elapsedMs"] = _elapsed_ms(started)
 
@@ -587,28 +591,6 @@ def _run_arm(client, item):
     item["status"] = "pass" if ok else "fail"
     item["elapsedMs"] = _elapsed_ms(started)
     return original
-
-
-def _run_wifi(client, item):
-    started = time.time()
-    scan = client.wifi_scan()
-    networks = [net for net in scan["list"]
-                if str(net.get("ssid") or "").strip()]
-    ok = scan["ok"] and len(networks) > 0
-    detail = f"共 {len(networks)} 个网络"
-    connected = scan.get("connected") or ""
-    if connected:
-        names = {str(net.get("ssid") or "").strip() for net in networks}
-        detail += f"，当前连接 {connected}" + (
-            "（在列表中）" if connected in names else "（不在列表中）")
-    error = "" if ok else (scan.get("error") or "未扫描到任何 WiFi")
-    item["steps"].append(_step("扫描周边 WiFi", ok, _elapsed_ms(started),
-                               detail=detail, error=error))
-    item["status"] = "pass" if ok else "fail"
-    item["error"] = error
-    if not ok:
-        item["hint"] = HINT_WIFI
-    item["elapsedMs"] = _elapsed_ms(started)
 
 
 def save_snapshot(mac, raw, started):

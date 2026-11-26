@@ -17,16 +17,21 @@ class BuildItemsTest(unittest.TestCase):
     def test_safe_items_and_order(self):
         ids = [item["id"] for item in selftest_core.build_items("safe")]
         self.assertEqual(ids, ["motion_move_cm", "motion_turn_90", "camera_on",
-                               "camera_off", "arm_roundtrip", "wifi_scan"])
+                               "camera_off", "arm_roundtrip"])
 
     def test_full_items_and_order(self):
         items = selftest_core.build_items("full")
         ids = [item["id"] for item in items]
-        self.assertEqual(len(items), 13)
+        self.assertEqual(len(items), 12)
         self.assertEqual(ids[0], "motion_move_cm")
         self.assertEqual(ids[7], "motion_grab_release")
         self.assertEqual(ids[8:], ["camera_on", "camera_off", "demo_grab",
-                                   "arm_roundtrip", "wifi_scan"])
+                                   "arm_roundtrip"])
+
+    def test_no_wifi_scan_item(self):
+        for mode in ("safe", "full"):
+            ids = {item["id"] for item in selftest_core.build_items(mode)}
+            self.assertNotIn("wifi_scan", ids)
 
     def test_motion_rows_are_pairs_except_grab(self):
         for row in selftest_core.MOTION_ROWS[:-1]:

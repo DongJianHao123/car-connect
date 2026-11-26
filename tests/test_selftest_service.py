@@ -31,9 +31,11 @@ class FakeClient:
         self.fail_preview_call = None
         self._preview_calls = 0
         self.arm_write_ok = True
+        self.camera_open_ok = True
         self.camera_frame = True
+        # 按次指定快照是否有画面（模拟摄像头预热）；None = 一直沿用 camera_frame
+        self.frame_seq = None
         self.tennis = True
-        self.wifi_list = [{"ssid": "Class"}, {"ssid": ""}]
         self.demo_states = ["running", "done"]
         self.demo_index = 0
         self.cancelled = False
@@ -70,6 +72,8 @@ class FakeClient:
 
     def camera_open(self):
         self.calls.append(("camera_open",))
+        if not self.camera_open_ok:
+            return {"ok": False, "camera_on": False, "error": "HTTP 500"}
         return {"ok": True, "camera_on": True, "error": ""}
 
     def camera_close(self):
@@ -82,6 +86,8 @@ class FakeClient:
 
     def snapshot(self):
         self.calls.append(("snapshot",))
+        if self.frame_seq:
+            self.camera_frame = bool(self.frame_seq.pop(0))
         size = 12000 if self.camera_frame else 10
         image = base64.b64encode(b"x" * size).decode()
         return {"ok": True,
@@ -106,12 +112,6 @@ class FakeClient:
 
     def demo_stop(self):
         self.calls.append(("demo_stop",))
-
-    def wifi_scan(self):
-        self.calls.append(("wifi_scan",))
-        return {"ok": True,
-                "list": self._copy(self.wifi_list),
-                "connected": "Class", "error": ""}
 
     def arm_read(self):
         self.calls.append(("arm_read",))
@@ -157,12 +157,12 @@ class SafeTierTest(unittest.TestCase):
         self.assertEqual(record["error"], "")
         self.assertEqual([item["id"] for item in record["items"]],
                          ["motion_move_cm", "motion_turn_90", "camera_on",
-                          "camera_off", "arm_roundtrip", "wifi_scan"])
+                          "camera_off", "arm_roundtrip"])
         self.assertEqual([item["status"] for item in record["items"]],
-                         ["pass"] * 6)
+                         ["pass"] * 5)
         self.assertTrue(record["summary"]["ok"])
         self.assertEqual(record["version"], "0.8.0")
-        self.assertEqual(len(done_items), 6)
+        self.assertEqual(len(done_items), 5)
         # 基础档的两组动作：10cm 往返 + 90° 往返
         controls = [c[1] for c in fake.calls if c[0] == "control"]
         self.assertEqual(controls, ["up", "down", "left", "right"])
@@ -189,13 +189,52 @@ class SafeTierTest(unittest.TestCase):
         self.assertIn("疑似摄像头故障", camera_on["hint"])
         self.assertEqual(summary["fail"], 1)
 
-    def test_wifi_empty_hints_wifi_firmware(self):
+    def test_camera_polls_until_frame_arrives(self):
+        # 摄像头打开后前两帧还没出画面，第 3 帧才有效：不能判成摄像头故障
         fake = FakeClient()
-        fake.wifi_list = []
+        fake.frame_seq = [False, False, True]
         _, device, _ = _run(fake)
-        wifi = [i for i in device["selftest"]["items"] if i["id"] == "wifi_scan"][0]
-        self.assertEqual(wifi["status"], "fail")
-        self.assertIn("疑似 WiFi 固件故障", wifi["hint"])
+        camera_on = [i for i in device["selftest"]["items"]
+                     if i["id"] == "camera_on"][0]
+        self.assertEqual(camera_on["status"], "pass")
+        self.assertEqual(len([c for c in fake.calls if c[0] == "snapshot"]), 3)
+        self.assertIn("第 3 次", camera_on["steps"][-1]["detail"])
+
+    def test_camera_no_frame_exhausts_wait(self):
+        fake = FakeClient()
+        fake.frame_seq = [False] * 20
+        _, device, _ = _run(fake)
+        camera_on = [i for i in device["selftest"]["items"]
+                     if i["id"] == "camera_on"][0]
+        self.assertEqual(camera_on["status"], "fail")
+        self.assertEqual(len([c for c in fake.calls if c[0] == "snapshot"]),
+                         config.SELFTEST_CAMERA_FRAME_WAIT)
+        self.assertIn("疑似摄像头故障", camera_on["hint"])
+
+    def test_camera_open_error_still_polls_snapshot(self):
+        # 真机上 /api/camera/open 偶发 500/超时，但快照能出画面：不能判故障
+        fake = FakeClient()
+        fake.camera_open_ok = False
+        _, device, _ = _run(fake)
+        camera_on = [i for i in device["selftest"]["items"]
+                     if i["id"] == "camera_on"][0]
+        self.assertEqual(camera_on["status"], "pass")
+        self.assertEqual(camera_on["error"], "")
+        self.assertEqual(camera_on["hint"], "")
+        self.assertFalse(camera_on["steps"][0]["ok"])
+        self.assertTrue(camera_on["steps"][1]["ok"])
+
+    def test_camera_open_error_with_no_frame_keeps_both_reasons(self):
+        fake = FakeClient()
+        fake.camera_open_ok = False
+        fake.camera_frame = False
+        _, device, _ = _run(fake)
+        camera_on = [i for i in device["selftest"]["items"]
+                     if i["id"] == "camera_on"][0]
+        self.assertEqual(camera_on["status"], "fail")
+        self.assertIn("打开摄像头失败", camera_on["error"])
+        self.assertIn("快照过小", camera_on["error"])
+        self.assertIn("疑似摄像头故障", camera_on["hint"])
 
     def test_no_tennis_skips_demo(self):
         fake = FakeClient()
@@ -212,7 +251,7 @@ class FullTierTest(unittest.TestCase):
         fake.fail_control_call = 5   # 第 5 次动作：第三行（左转 30°）的第一步
         summary, device, _ = _run(fake, mode="full")
         items = device["selftest"]["items"]
-        self.assertEqual(len(items), 13)
+        self.assertEqual(len(items), 12)
         self.assertEqual([i["status"] for i in items[:2]], ["pass", "pass"])
         self.assertEqual(items[2]["status"], "fail")
         motion = items[:8]
@@ -229,11 +268,10 @@ class FullTierTest(unittest.TestCase):
         demo = items[10]
         self.assertEqual(demo["status"], "skip")
         self.assertEqual(demo["error"], "前一项动作失败，已跳过")
-        # 摄像头/舵机/WiFi 继续执行
+        # 摄像头/舵机继续执行
         self.assertEqual(items[8]["status"], "pass")
         self.assertEqual(items[9]["status"], "pass")
         self.assertEqual(items[11]["status"], "pass")
-        self.assertEqual(items[12]["status"], "pass")
         self.assertEqual(summary["fail"], 1)
 
     def test_time_motion_failure_has_no_esp32_hint(self):
@@ -258,7 +296,7 @@ class PrecheckTest(unittest.TestCase):
         action_calls = [c for c in fake.calls
                         if c[0] in ("control", "camera_open", "camera_close",
                                     "snapshot", "arm_read", "arm_preview",
-                                    "wifi_scan", "demo_models", "demo_init")]
+                                    "demo_models", "demo_init")]
         self.assertEqual(action_calls, [])
         self.assertEqual(summary, {"pass": 0, "fail": 1, "unreachable": 0,
                                    "cancelled": 0, "total": 1})
@@ -289,7 +327,7 @@ class CancelAndRestoreTest(unittest.TestCase):
         self.assertEqual(record["error"], "已取消")
         statuses = [i["status"] for i in record["items"]]
         self.assertEqual(statuses[0], "pass")
-        self.assertEqual(statuses[1:], ["skip"] * 5)
+        self.assertEqual(statuses[1:], ["skip"] * 4)
         for call in ("stop", "camera_close", "demo_stop"):
             self.assertIn((call,), fake.calls)
         self.assertEqual(summary["cancelled"], 1)

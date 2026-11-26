@@ -756,10 +756,10 @@ class CarConnectApp:
                     size=11, color=ft.Colors.RED,
                     weight=ft.FontWeight.W_500, tooltip=tip)
             selftest_detail_btn = ft.TextButton(
-                content=ft.Text("🧪 详情", size=11),
+                content=ft.Text("🧪 测试详情", size=11),
                 height=24,
                 tooltip="查看自动测试详情",
-                on_click=lambda e, d=device: self._show_device_detail(d),
+                on_click=lambda e, d=device: self._show_selftest_detail(d),
             )
         elif self._selftest_ran:
             selftest_badge = ft.Text(
@@ -1013,6 +1013,18 @@ class CarConnectApp:
             ],
         )
 
+        self._show_dialog(dialog)
+
+    def _show_selftest_detail(self, device):
+        """卡片「🧪 测试详情」：只弹自动测试结果，不混设备信息。"""
+        dialog = ft.AlertDialog(
+            title=ft.Text(f"测试详情 · {device['ap_name']}"),
+            content=ft.Container(width=460, height=360, content=ft.Column(
+                self._selftest_detail_controls(device), spacing=8,
+                tight=True, scroll=ft.ScrollMode.AUTO)),
+            actions=[ft.TextButton(content=ft.Text("关闭"),
+                                   on_click=lambda e: self._close_dialog())],
+        )
         self._show_dialog(dialog)
 
     def _show_dialog(self, dialog):
@@ -1671,7 +1683,7 @@ class CarConnectApp:
         content = ft.Container(width=460, content=ft.Column([
             ft.Text(f"目标 {target_count} 台（有内网 IP 且未忽略）", size=13),
             ft.Text("基础档：前进/后退 10cm、左转/右转 90° + 摄像头取帧/关闭、"
-                    "舵机往返、WiFi 扫描", size=12),
+                    "舵机往返", size=12),
             ft.Text("⚠ 两档都会让小车动：请把小车放在空旷处，前方留出至少 30cm，"
                     "移开周围障碍物。",
                     size=11, color=ft.Colors.RED_700),
