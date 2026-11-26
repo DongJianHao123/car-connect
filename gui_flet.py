@@ -21,6 +21,8 @@ import ota_service
 import cloud_ota
 import locate_service
 import ip_fix_service
+import selftest_core
+import selftest_service
 
 
 def report_errors(method):
@@ -115,6 +117,8 @@ class CarConnectApp:
 
         # 批量 OTA 状态
         self.ota_btn = None
+        self.selftest_btn = None
+        self._selftest_ran = False
         self.ota_cloud_btn = None
         self._ota_active = set()
         self._ota_states = {}
@@ -516,6 +520,13 @@ class CarConnectApp:
             on_click=lambda e: self._on_ota_click(),
         )
 
+        self.selftest_btn = ft.OutlinedButton(
+            content=ft.Text("批量测试"),
+            icon=ft.Icons.SCIENCE,
+            tooltip="对在线小车批量执行自动测试（安全档/完整档）",
+            on_click=lambda e: self._on_selftest_click(),
+        )
+
         self.stop_btn = ft.FilledButton(
             content=ft.Text("中断操作"),
             icon=ft.Icons.STOP,
@@ -547,6 +558,7 @@ class CarConnectApp:
                     self.verify_btn,
                     self.fix_btn,
                     self.ota_btn,
+                    self.selftest_btn,
                     self.stop_btn,
                     ft.Divider(height=1),
                     self.export_btn,
@@ -1025,6 +1037,7 @@ class CarConnectApp:
         controls = [
             self.scan_btn, self.load_history_btn, self.batch_btn,
             self.retry_btn, self.verify_btn, self.fix_btn, self.ota_btn,
+            self.selftest_btn,
             self.export_btn, self.clear_btn, self.ssid_dropdown,
             self.password_field, self.scan_wifi_btn,
         ]
@@ -1040,6 +1053,7 @@ class CarConnectApp:
         controls = [
             self.scan_btn, self.load_history_btn, self.batch_btn,
             self.retry_btn, self.verify_btn, self.fix_btn, self.ota_btn,
+            self.selftest_btn,
             self.clear_btn, self.scan_wifi_btn,
         ]
         for c in controls:
@@ -1563,6 +1577,166 @@ class CarConnectApp:
             actions=[ft.TextButton(content=ft.Text("关闭"), on_click=lambda e: self._close_dialog())],
         )
         self._show_dialog(dialog)
+
+    # ==================== 事件: 批量自动测试 ====================
+
+    @report_errors
+    def _on_selftest_click(self):
+        if self.is_running:
+            self._show_snackbar("操作进行中，请稍后再试")
+            return
+        targets = selftest_service.select_targets(self.devices)
+        if not targets:
+            self._show_snackbar("没有可测试的设备（需要有内网 IP 且未被忽略）")
+            return
+        local_ip = wifi_manager.get_interface_ip()
+        if not local_ip:
+            self._show_snackbar("电脑未连接 WiFi，无法测试", is_error=True)
+            return
+        if local_ip.startswith("192.168.4."):
+            self._show_snackbar("电脑当前连着小车热点，请先连接教室局域网 WiFi",
+                                is_error=True)
+            return
+        self._show_selftest_dialog(len(targets))
+
+    def _show_selftest_dialog(self, target_count):
+        self.selftest_mode_full_check = ft.Checkbox(
+            label="完整档（额外行驶动作 + 自动抓网球）", value=False)
+        self.selftest_mode_hint = ft.Text(
+            "⚠ 完整档会让小车前后移动/转向并自动抓网球：请把网球放在小车正前方 "
+            "30–60cm，移开周围障碍物。",
+            size=11, color=ft.Colors.RED_700, visible=False)
+
+        def on_mode_change(e):
+            self.selftest_mode_hint.visible = bool(
+                self.selftest_mode_full_check.value)
+            self._push(self.selftest_mode_hint)
+
+        self.selftest_mode_full_check.on_change = on_mode_change
+        self.selftest_workers_dropdown = ft.Dropdown(
+            label="并发数", value=str(config.SELFTEST_CONCURRENCY),
+            width=110, dense=True,
+            options=[ft.dropdown.Option(str(i)) for i in range(1, 6)],
+        )
+        content = ft.Container(width=460, content=ft.Column([
+            ft.Text(f"目标 {target_count} 台（有内网 IP 且未忽略）", size=13),
+            ft.Text("安全档：摄像头取帧/关闭、舵机往返、WiFi 扫描（不动轮子）",
+                    size=12),
+            self.selftest_mode_full_check,
+            self.selftest_mode_hint,
+            self.selftest_workers_dropdown,
+        ], spacing=8, tight=True))
+
+        dialog = ft.AlertDialog(
+            title=ft.Text("批量自动测试"),
+            content=content,
+            actions=[
+                ft.TextButton(content=ft.Text("取消"),
+                              on_click=lambda e: self._close_dialog()),
+                ft.FilledButton(content=ft.Text("开始测试"),
+                                icon=ft.Icons.PLAY_ARROW,
+                                on_click=lambda e: self._on_selftest_start()),
+            ],
+        )
+        self._show_dialog(dialog)
+
+    @report_errors
+    def _on_selftest_start(self):
+        mode = (selftest_core.MODE_FULL if self.selftest_mode_full_check.value
+                else selftest_core.MODE_SAFE)
+        try:
+            workers = int(self.selftest_workers_dropdown.value
+                          or config.SELFTEST_CONCURRENCY)
+        except (TypeError, ValueError):
+            workers = config.SELFTEST_CONCURRENCY
+        workers = max(1, min(5, workers))
+        self._close_dialog()
+        self._start_selftest(mode, workers)
+
+    def _start_selftest(self, mode, workers):
+        targets = selftest_service.select_targets(self.devices)
+        if not targets:
+            self._show_snackbar("没有可测试的设备")
+            return
+        self._selftest_ran = True
+        self._set_buttons_state(False)
+        self.stop_btn.visible = True
+        self.stop_btn.disabled = False
+        self.is_running = True
+        self.is_cancelled = False
+        self.status_text.value = "正在批量测试..."
+        self.progress_bar.value = 0
+        self.progress_bar.visible = True
+        mode_text = "完整档" if mode == selftest_core.MODE_FULL else "安全档"
+        self._log(f"开始批量测试（{mode_text}，并发 {workers}，共 {len(targets)} 台）")
+        self._push(self.stop_btn, self.status_text, self.progress_bar)
+
+        batch_records = []
+
+        def selftest_worker():
+            try:
+                summary = selftest_service.run_selftest(
+                    list(targets),
+                    mode=mode,
+                    concurrency=workers,
+                    on_device_start=lambda d, m: self._on_selftest_device_start(d, m),
+                    on_item_done=lambda d, item: self._on_selftest_item_done(d, item),
+                    on_device_done=lambda d, rec: self._on_selftest_device_done(
+                        d, rec, batch_records),
+                    on_log=lambda msg: self._on_batch_log(msg),
+                    on_progress=lambda cur, total: self._on_progress(cur, total),
+                    cancel_check=lambda: self.is_cancelled,
+                )
+            except Exception as ex:
+                self._report_error("批量测试", ex)
+                summary = {"pass": 0, "fail": 0, "unreachable": 0,
+                           "cancelled": 0, "total": 0}
+            self._on_selftest_complete(summary, batch_records)
+
+        threading.Thread(target=selftest_worker, daemon=True).start()
+
+    def _on_selftest_device_start(self, device, mode):
+        mode_text = "完整档" if mode == selftest_core.MODE_FULL else "安全档"
+        self._set_status(f"测试中: {device['ap_name']}")
+        self._log(f"[测试] {device['ap_name']} 开始（{mode_text}）")
+
+    def _on_selftest_item_done(self, device, item):
+        state = {"pass": "通过", "fail": "失败", "skip": "跳过"}.get(
+            item.get("status"), item.get("status"))
+        suffix = f"（{item['error']}）" if item.get("error") else ""
+        self._log(f"[测试] {device['ap_name']} · {item['name']}：{state}{suffix}")
+
+    def _on_selftest_device_done(self, device, record, batch_records):
+        batch_records.append({"device": device, "record": record})
+        self._ui(self._apply_selftest_device_done, device)
+
+    def _apply_selftest_device_done(self, device):
+        data_manager.save_devices(self.devices)
+        self._refresh_device_list_ui()
+
+    def _on_selftest_complete(self, summary, batch_records):
+        self.is_running = False
+        self.is_cancelled = False
+        self._ui(self._apply_selftest_complete_ui, summary, batch_records)
+
+    def _apply_selftest_complete_ui(self, summary, batch_records):
+        # 统一在 UI 线程落盘：与逐台 _apply_selftest_device_done 的保存串行，
+        # 避免 save_devices 并发写同一个 JSON。
+        data_manager.save_devices(self.devices)
+        self._set_buttons_state_ui(True)
+        self.stop_btn.visible = False
+        self.stop_btn.disabled = False
+        self.progress_bar.value = 0
+        self.progress_bar.visible = False
+        self.status_text.value = "就绪"
+        self._push(self.stop_btn, self.progress_bar, self.status_text)
+        self._refresh_device_list_ui()
+        message = (f"批量测试完成：通过 {summary.get('pass', 0)}，"
+                   f"失败 {summary.get('fail', 0)}，"
+                   f"不可达 {summary.get('unreachable', 0)}，"
+                   f"取消 {summary.get('cancelled', 0)}")
+        self._log(message)
+        self._show_snackbar_ui(message)
 
     # ==================== 事件: 批量 OTA ====================
 
