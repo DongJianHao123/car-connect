@@ -138,8 +138,10 @@ PACKAGES_DIR = os.path.join(BASE_DIR, "packages")
 SELFTEST_CONCURRENCY = 3
 # 每台车开始前探测 /api/system/info 的超时（秒）
 SELFTEST_PROBE_TIMEOUT = 3
-# 单台车总时限（秒）：安全档 / 完整档
-SELFTEST_CAR_DEADLINE_SAFE = 120
+# 单台车总时限（秒）：基础档 / 完整档
+# 基础档含 2 组动作（10cm 往返 + 90° 往返，每步超时 35s），最坏 140s 才走完动作，
+# 留出摄像头/舵机/WiFi 的时间余量。
+SELFTEST_CAR_DEADLINE_SAFE = 240
 SELFTEST_CAR_DEADLINE_FULL = 900
 # 行驶动作速度（%）——/api/control 的 speed
 SELFTEST_SPEED = 30

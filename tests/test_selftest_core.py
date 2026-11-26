@@ -16,7 +16,8 @@ def _item(item_id, status):
 class BuildItemsTest(unittest.TestCase):
     def test_safe_items_and_order(self):
         ids = [item["id"] for item in selftest_core.build_items("safe")]
-        self.assertEqual(ids, ["camera_on", "camera_off", "arm_roundtrip", "wifi_scan"])
+        self.assertEqual(ids, ["motion_move_cm", "motion_turn_90", "camera_on",
+                               "camera_off", "arm_roundtrip", "wifi_scan"])
 
     def test_full_items_and_order(self):
         items = selftest_core.build_items("full")
@@ -36,7 +37,7 @@ class BuildItemsTest(unittest.TestCase):
     def test_full_does_not_alias_safe_definitions(self):
         first = selftest_core.build_items("safe")
         first[0]["name"] = "changed"
-        self.assertEqual(selftest_core.build_items("safe")[0]["name"], "摄像头取帧")
+        self.assertEqual(selftest_core.build_items("safe")[0]["name"], "前进 / 后退 10cm")
 
 
 class ClassifyControlTest(unittest.TestCase):

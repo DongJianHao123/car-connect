@@ -74,7 +74,11 @@ MOTION_ROWS = [
     ]},
 ]
 
-_SAFE_IDS = ["camera_on", "camera_off", "arm_roundtrip", "wifi_scan"]
+# 基础档 = 最小移动验证（前进/后退 10cm + 左右转 90°）+ 摄像头/舵机/WiFi。
+# 动作项一定要排在前面：动作失败后 _run_car 会把后续动作与自动抓球标记跳过，
+# 但摄像头/舵机/WiFi 仍继续测。
+_SAFE_IDS = ["motion_move_cm", "motion_turn_90",
+             "camera_on", "camera_off", "arm_roundtrip", "wifi_scan"]
 _FULL_IDS = [row["id"] for row in MOTION_ROWS] + [
     "camera_on", "camera_off", "demo_grab", "arm_roundtrip", "wifi_scan"]
 

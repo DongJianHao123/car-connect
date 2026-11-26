@@ -119,6 +119,7 @@ class DataManagerSelftestTest(unittest.TestCase):
         self.assertEqual(rows[0], ["名称", "IP", "MAC", "版本", "测试时间", "档位",
                                    "结论", "通过数", "失败数", "失败项"])
         self.assertEqual(rows[1][0], "car1")
+        self.assertEqual(rows[1][5], "基础档")
         self.assertEqual(rows[1][6], "失败 1/1")
         self.assertEqual(rows[1][9], "摄像头取帧（疑似摄像头故障）")
 

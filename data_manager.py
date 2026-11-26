@@ -292,7 +292,7 @@ def export_selftest_csv(devices, filepath):
                 device.get("mac", ""),
                 record.get("version") or device.get("car_version", ""),
                 format_selftest_ts(record),
-                record.get("mode", ""),
+                "完整档" if record.get("mode") == "full" else "基础档",
                 selftest_result_text(record),
                 summary.get("pass", 0),
                 summary.get("fail", 0),

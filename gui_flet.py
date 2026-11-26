@@ -525,7 +525,7 @@ class CarConnectApp:
         self.selftest_btn = ft.OutlinedButton(
             content=ft.Text("批量测试"),
             icon=ft.Icons.SCIENCE,
-            tooltip="对在线小车批量执行自动测试（安全档/完整档）",
+            tooltip="对在线小车批量执行自动测试（基础档/完整档）",
             on_click=lambda e: self._on_selftest_click(),
         )
 
@@ -768,7 +768,7 @@ class CarConnectApp:
 
         right_row = ft.Row(
             [c for c in (version_badge, reach_badge, ota_badge,
-                         selftest_badge, selftest_detail_btn, chip)
+                         selftest_badge, chip)
              if c is not None],
             spacing=6)
 
@@ -835,14 +835,19 @@ class CarConnectApp:
         elif status == "pending" and self.is_running:
             card_bg = ft.Colors.with_opacity(0.08, ft.Colors.ORANGE)
 
+        # 详情按钮必须在 clickable 容器之外：Flet 里父 Container 的 on_click
+        # 会抢走子按钮的手势，放里面点了没反应（实测）。
         card = ft.Card(
             content=ft.Container(
                 content=ft.Row([
-                    left_bar,
-                    clickable,
-                    copy_btn,
-                    find_btn,
-                    ignore_btn,
+                    c for c in (
+                        left_bar,
+                        clickable,
+                        selftest_detail_btn,
+                        copy_btn,
+                        find_btn,
+                        ignore_btn,
+                    ) if c is not None
                 ], spacing=0),
                 padding=0,
                 bgcolor=card_bg,
@@ -1646,10 +1651,10 @@ class CarConnectApp:
 
     def _show_selftest_dialog(self, target_count):
         self.selftest_mode_full_check = ft.Checkbox(
-            label="完整档（额外行驶动作 + 自动抓网球）", value=False)
+            label="完整档（额外定时动作 + 抓取放下 + 自动抓网球）", value=False)
         self.selftest_mode_hint = ft.Text(
-            "⚠ 完整档会让小车前后移动/转向并自动抓网球：请把网球放在小车正前方 "
-            "30–60cm，移开周围障碍物。",
+            "⚠ 完整档还会做 2s 定时动作、抓取放下，并自动抓网球：请把网球放在小车"
+            "正前方 30–60cm，移开周围障碍物。",
             size=11, color=ft.Colors.RED_700, visible=False)
 
         def on_mode_change(e):
@@ -1665,8 +1670,11 @@ class CarConnectApp:
         )
         content = ft.Container(width=460, content=ft.Column([
             ft.Text(f"目标 {target_count} 台（有内网 IP 且未忽略）", size=13),
-            ft.Text("安全档：摄像头取帧/关闭、舵机往返、WiFi 扫描（不动轮子）",
-                    size=12),
+            ft.Text("基础档：前进/后退 10cm、左转/右转 90° + 摄像头取帧/关闭、"
+                    "舵机往返、WiFi 扫描", size=12),
+            ft.Text("⚠ 两档都会让小车动：请把小车放在空旷处，前方留出至少 30cm，"
+                    "移开周围障碍物。",
+                    size=11, color=ft.Colors.RED_700),
             self.selftest_mode_full_check,
             self.selftest_mode_hint,
             self.selftest_workers_dropdown,
@@ -1712,7 +1720,7 @@ class CarConnectApp:
         self.status_text.value = "正在批量测试..."
         self.progress_bar.value = 0
         self.progress_bar.visible = True
-        mode_text = "完整档" if mode == selftest_core.MODE_FULL else "安全档"
+        mode_text = "完整档" if mode == selftest_core.MODE_FULL else "基础档"
         self._log(f"开始批量测试（{mode_text}，并发 {workers}，共 {len(targets)} 台）")
         self._push(self.stop_btn, self.status_text, self.progress_bar)
 
@@ -1741,7 +1749,7 @@ class CarConnectApp:
         threading.Thread(target=selftest_worker, daemon=True).start()
 
     def _on_selftest_device_start(self, device, mode):
-        mode_text = "完整档" if mode == selftest_core.MODE_FULL else "安全档"
+        mode_text = "完整档" if mode == selftest_core.MODE_FULL else "基础档"
         self._set_status(f"测试中: {device['ap_name']}")
         self._log(f"[测试] {device['ap_name']} 开始（{mode_text}）")
 
@@ -1795,7 +1803,7 @@ class CarConnectApp:
 
         summary = record.get("summary") or {}
         error = (record.get("error") or "").strip()
-        mode_text = "完整档" if record.get("mode") == selftest_core.MODE_FULL else "安全档"
+        mode_text = "完整档" if record.get("mode") == selftest_core.MODE_FULL else "基础档"
         when = data_manager.format_selftest_ts(record) or "未知时间"
         controls.append(ft.Text(
             f"{when} · {mode_text} · {data_manager.selftest_result_text(record)}"

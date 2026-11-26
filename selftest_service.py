@@ -262,7 +262,7 @@ def _run_car(device, mode, client, log, on_item_done, cancel_check):
             on_item_done(device, copy.deepcopy(item))
 
     log(f"[测试] {name}（{record['ip']}）开始，档位 "
-        f"{'完整' if mode == selftest_core.MODE_FULL else '安全'}")
+        f"{'完整' if mode == selftest_core.MODE_FULL else '基础'}")
 
     info = _probe(client)
     if not info:

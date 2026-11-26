@@ -70,12 +70,14 @@ Windows 桌面工具（Python + Flet）。老师只需选中教室 WiFi、点一
      提示检查防火墙 18080 与网络，不再空等 900 秒。
    - 未放行防火墙时第一台会很快失败（版本未变），车侧日志通常是 `download failed`。
 
-7. **批量自动测试（可选）**：电脑连着教室 WiFi 时，点「批量测试」，默认「安全档」
-   （不动轮子：摄像头取帧/关闭、舵机摆动后恢复、WiFi 扫描），勾选「完整档」会额外
-   跑 8 组行驶动作和自动抓网球（请把网球放在小车正前方 30–60cm、移开障碍物）。
+7. **批量自动测试（可选）**：电脑连着教室 WiFi 时，点「批量测试」，默认「基础档」
+   （最小移动验证：前进/后退 10cm、左转/右转 90°，加上摄像头取帧/关闭、舵机摆动后
+   恢复、WiFi 扫描，共 6 项），勾选「完整档」会额外跑 2s 定时动作与 30/60/180° 转向、
+   抓取放下和自动抓网球（请把网球放在小车正前方 30–60cm、移开障碍物）。
+   **两档都会让小车动**，请放在空旷处、前方留出至少 30cm。
    并发默认 3 台（可调 1-5）。全程 API 判定、无人值守：动作失败会立即停止并跳过其余
    动作与抓球，摄像头/舵机/WiFi 继续。每台车完成后结果写入 `device_record.json`，
-   卡片显示 `✅ 4/4` / `❌ 2/13` / `⛔ 不可测` 小标；详情里有逐项状态与「导出本车 JSON」；
+   卡片显示 `✅ 6/6` / `❌ 2/13` / `⛔ 不可测` 小标；详情里有逐项状态与「导出本车 JSON」；
    批次结束弹窗汇总并可导出批次 JSON/CSV。失败项会附「疑似原因」：固定距离/角度动作失败
    提示疑似 ESP32 固件未更新、扫不到 WiFi 提示疑似 WiFi 固件故障、摄像头取帧失败提示
    疑似摄像头故障。测试截图保存在 exe 同目录 `selftest_snapshots/`。
@@ -197,7 +199,7 @@ SSID 中的中文：旧固件返回 `\xHH` 转义，`car_api.decode_ssid` 会还
 | `FIND_CAR_TIMEOUT` | 「找车」单次 HTTP 请求超时（秒） | `3` |
 | `FIND_CAR_STEP_DELAY` / `FIND_CAR_TOGGLES` | 夹爪相邻动作间隔（秒）/ 开合次数（1 次 = 开→合） | `0.6` / `2` |
 | `SELFTEST_CONCURRENCY` / `SELFTEST_SPEED` | 批量测试默认并发 / 行驶动作速度（%） | `3` / `30` |
-| `SELFTEST_PROBE_TIMEOUT` / `SELFTEST_CAR_DEADLINE_SAFE` / `SELFTEST_CAR_DEADLINE_FULL` | 探测超时 / 安全档、完整档单台总时限（秒） | `3` / `120` / `900` |
+| `SELFTEST_PROBE_TIMEOUT` / `SELFTEST_CAR_DEADLINE_SAFE` / `SELFTEST_CAR_DEADLINE_FULL` | 探测超时 / 基础档、完整档单台总时限（秒） | `3` / `240` / `900` |
 | `SELFTEST_SNAPSHOT_MIN_BYTES` / `SELFTEST_SNAPSHOT_DIR` | 快照判有画面的最小字节 / 截图目录 | `10240` / `selftest_snapshots` |
 | `SELFTEST_DEMO_TIMEOUT` / `SELFTEST_DEMO_PARAMS` | 抓球轮询上限（秒）/ 默认参数 | `90` / `300,25,25` |
 

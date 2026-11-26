@@ -155,11 +155,17 @@ class SafeTierTest(unittest.TestCase):
                                    "cancelled": 0, "total": 1})
         record = device["selftest"]
         self.assertEqual(record["error"], "")
+        self.assertEqual([item["id"] for item in record["items"]],
+                         ["motion_move_cm", "motion_turn_90", "camera_on",
+                          "camera_off", "arm_roundtrip", "wifi_scan"])
         self.assertEqual([item["status"] for item in record["items"]],
-                         ["pass", "pass", "pass", "pass"])
+                         ["pass"] * 6)
         self.assertTrue(record["summary"]["ok"])
         self.assertEqual(record["version"], "0.8.0")
-        self.assertEqual(len(done_items), 4)
+        self.assertEqual(len(done_items), 6)
+        # 基础档的两组动作：10cm 往返 + 90° 往返
+        controls = [c[1] for c in fake.calls if c[0] == "control"]
+        self.assertEqual(controls, ["up", "down", "left", "right"])
         # 截图落盘
         self.assertEqual(len([n for n in os.listdir(tmp) if n.endswith(".jpg")]), 1)
         # 收尾三件套
@@ -176,7 +182,8 @@ class SafeTierTest(unittest.TestCase):
         fake = FakeClient()
         fake.camera_frame = False
         summary, device, _ = _run(fake)
-        camera_on = device["selftest"]["items"][0]
+        camera_on = [i for i in device["selftest"]["items"]
+                     if i["id"] == "camera_on"][0]
         self.assertEqual(camera_on["status"], "fail")
         self.assertIn("快照过小", camera_on["steps"][-1]["error"])
         self.assertIn("疑似摄像头故障", camera_on["hint"])
@@ -282,7 +289,7 @@ class CancelAndRestoreTest(unittest.TestCase):
         self.assertEqual(record["error"], "已取消")
         statuses = [i["status"] for i in record["items"]]
         self.assertEqual(statuses[0], "pass")
-        self.assertEqual(statuses[1:], ["skip", "skip", "skip"])
+        self.assertEqual(statuses[1:], ["skip"] * 5)
         for call in ("stop", "camera_close", "demo_stop"):
             self.assertIn((call,), fake.calls)
         self.assertEqual(summary["cancelled"], 1)
