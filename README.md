@@ -47,7 +47,8 @@ Windows 桌面工具（Python + Flet）。老师只需选中教室 WiFi、点一
    最新包」自动查询并下载云端 featured 版本；也可选本地文件，或填 URL 由本机下载一次到
    `packages/`），确认目标版本后点「开始升级」。工具把引导脚本逐台推给小车，小车自己从
    本机拉包、校验 sha256 后安装，约 1 分钟内完成一台；已是目标版本的车默认跳过，勾选
-   「强制重装」可同版本重刷（版本更高的车也只在强制时才会降级）。并发数可调 1-5，默认 1。
+   「强制重装」可同版本重刷（版本更高的车也只在强制时才会降级）。并发数可调 1-10，默认 10
+   （教室 WiFi 拥挤、进度明显变慢时可调低）。
    升级期间设备卡片实时显示阶段（预检 / 推送脚本 / 等待重启 / 下载 42%（22.0/52.4 MB）/
    安装中 / 复核版本），下载中断会立即标红。每台车的 OTA 结果（成功/失败/已最新/中断）
    会写入设备记录，卡片上显示 OTA 小标，详情里可看失败原因。
@@ -72,11 +73,11 @@ Windows 桌面工具（Python + Flet）。老师只需选中教室 WiFi、点一
 
 7. **批量自动测试（可选）**：电脑连着教室 WiFi 时，点「批量测试」，默认「基础档」
    （最小移动验证：前进/后退 10cm、左转/右转 90°，加上摄像头取帧/关闭、舵机摆动后
-   恢复，共 5 项），勾选「完整档」会额外跑 2s 定时动作与 30/60/180° 转向、抓取放下和
+   恢复并在末尾真实抓取一次，共 5 项），勾选「完整档」会额外跑 2s 定时动作与 30/60/180° 转向、抓取放下和
    自动抓网球（请把网球放在小车正前方 30–60cm、移开障碍物）。
    **两档都会让小车动**，请放在空旷处、前方留出至少 30cm。不测 WiFi：能下发测试
    说明网络本来就通。
-   并发默认 3 台（可调 1-5）。全程 API 判定、无人值守：动作失败会立即停止并跳过其余
+   并发默认 10 台（可调 1-10；教室 WiFi 拥挤时可调低）。全程 API 判定、无人值守：动作失败会立即停止并跳过其余
    动作与抓球，摄像头/舵机继续。摄像头项会先打开摄像头，再每秒抓一帧、最多等 8 秒
    （避免预热期误判）；打开接口偶发失败时仍会继续抓快照（快照接口内部会自行拉起
    摄像头），不会把好摄像头误判成故障。每台车完成后结果写入 `device_record.json`，
@@ -190,7 +191,7 @@ SSID 中的中文：旧固件返回 `\xHH` 转义，`car_api.decode_ssid` 会还
 | `OTA_PORT` | 批量 OTA 本机源服务端口（需防火墙放行） | `18080` |
 | `OTA_WAIT_TIMEOUT` / `OTA_POLL_INTERVAL` | 单台等升级完成上限 / 版本轮询间隔（秒） | `900` / `3` |
 | `OTA_PREFLIGHT_TIMEOUT` / `OTA_UPLOAD_TIMEOUT` | 预检读版本超时 / 推送脚本超时（秒） | `3` / `30` |
-| `OTA_VERSION_CONFIRM_DELAY` / `OTA_MAX_WORKERS` | 版本确认复核等待（秒）/ 默认并发 | `5` / `1` |
+| `OTA_VERSION_CONFIRM_DELAY` / `OTA_MAX_WORKERS` | 版本确认复核等待（秒）/ 默认并发 | `5` / `10` |
 | `ROBOT_CONNECT_WAIT_TIMEOUT` | `/api/wifi/connect` 返回 408 后等待真实 IP 的时长（秒） | `20` |
 | `IP_CONFIRM_TIMEOUT` / `IP_CONFIRM_INTERVAL` | 配网后确认稳定 IP 的最长等待（秒）/ 轮询间隔（秒） | `12` / `1.0` |
 | `IP_CONFIRM_STABLE_COUNT` | 连续读到多少次同一 IP 才算稳定 | `2` |
@@ -202,7 +203,7 @@ SSID 中的中文：旧固件返回 `\xHH` 转义，`car_api.decode_ssid` 会还
 | `CLOUD_OTA_CHECK_URL` / `CLOUD_OTA_TIMEOUT` | 云端 featured 版本接口 / 查询超时（秒） | featured / `15` |
 | `FIND_CAR_TIMEOUT` | 「找车」单次 HTTP 请求超时（秒） | `3` |
 | `FIND_CAR_STEP_DELAY` / `FIND_CAR_TOGGLES` | 夹爪相邻动作间隔（秒）/ 开合次数（1 次 = 开→合） | `0.6` / `2` |
-| `SELFTEST_CONCURRENCY` / `SELFTEST_SPEED` | 批量测试默认并发 / 行驶动作速度（%） | `3` / `30` |
+| `SELFTEST_CONCURRENCY` / `SELFTEST_SPEED` | 批量测试默认并发 / 行驶动作速度（%） | `10` / `30` |
 | `SELFTEST_PROBE_TIMEOUT` / `SELFTEST_CAR_DEADLINE_SAFE` / `SELFTEST_CAR_DEADLINE_FULL` | 探测超时 / 基础档、完整档单台总时限（秒） | `3` / `240` / `900` |
 | `SELFTEST_SNAPSHOT_MIN_BYTES` / `SELFTEST_SNAPSHOT_DIR` | 快照判有画面的最小字节 / 截图目录 | `10240` / `selftest_snapshots` |
 | `SELFTEST_DEMO_TIMEOUT` / `SELFTEST_DEMO_PARAMS` | 抓球轮询上限（秒）/ 默认参数 | `90` / `300,25,25` |

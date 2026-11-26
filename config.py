@@ -96,8 +96,8 @@ OTA_POLL_INTERVAL = 3
 OTA_WAIT_TIMEOUT = 900
 # 读到目标版本后复核前的等待（秒）
 OTA_VERSION_CONFIRM_DELAY = 5
-# 默认并发台数（界面可调 1-5）
-OTA_MAX_WORKERS = 1
+# 默认并发台数（界面可调 1-10）
+OTA_MAX_WORKERS = 10
 # 等待重启期间的心跳日志间隔（秒）：状态变化立即打，否则每 N 秒一条（0 = 每次都打）
 OTA_POLL_LOG_INTERVAL = 15
 # 拉包日志的进度步长（百分比）
@@ -134,8 +134,8 @@ LOG_FILE = os.path.join(BASE_DIR, "log.txt")
 PACKAGES_DIR = os.path.join(BASE_DIR, "packages")
 
 # ==================== 批量自动测试 ====================
-# 车与车之间的默认并发数（选项面板可调 1-5）
-SELFTEST_CONCURRENCY = 3
+# 车与车之间的默认并发数（选项面板可调 1-10）
+SELFTEST_CONCURRENCY = 10
 # 每台车开始前探测 /api/system/info 的超时（秒）
 SELFTEST_PROBE_TIMEOUT = 3
 # 单台车总时限（秒）：基础档 / 完整档

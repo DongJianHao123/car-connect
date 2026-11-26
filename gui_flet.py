@@ -320,7 +320,7 @@ class CarConnectApp:
                 "卡片显示在线/离线；只读探测，不改小车 WiFi 配置。",
                 "· 校正 IP：按设备 MAC 复核每台车的真实内网 IP（配网接口返回的 IP"
                 "可能滞后，批量结束会自动跑一轮）；卡片右侧按钮可一键复制 IP。",
-                "· 批量 OTA：选升级包（本地文件或 URL），逐台推送升级，可调并发 1-5。"
+                "· 批量 OTA：选升级包（本地文件或 URL），逐台推送升级，可调并发 1-10。"
                 "首次使用需放行防火墙入站 TCP 18080。",
                 "· 找车：让指定小车夹爪开合两次，便于在一堆车里找到它。",
             ]),
@@ -1678,12 +1678,12 @@ class CarConnectApp:
         self.selftest_workers_dropdown = ft.Dropdown(
             label="并发数", value=str(config.SELFTEST_CONCURRENCY),
             width=110, dense=True,
-            options=[ft.dropdown.Option(str(i)) for i in range(1, 6)],
+            options=[ft.dropdown.Option(str(i)) for i in range(1, 11)],
         )
         content = ft.Container(width=460, content=ft.Column([
             ft.Text(f"目标 {target_count} 台（有内网 IP 且未忽略）", size=13),
             ft.Text("基础档：前进/后退 10cm、左转/右转 90° + 摄像头取帧/关闭、"
-                    "舵机往返", size=12),
+                    "舵机往返（末尾抓取一次）", size=12),
             ft.Text("⚠ 两档都会让小车动：请把小车放在空旷处，前方留出至少 30cm，"
                     "移开周围障碍物。",
                     size=11, color=ft.Colors.RED_700),
@@ -1714,7 +1714,7 @@ class CarConnectApp:
                           or config.SELFTEST_CONCURRENCY)
         except (TypeError, ValueError):
             workers = config.SELFTEST_CONCURRENCY
-        workers = max(1, min(5, workers))
+        workers = max(1, min(10, workers))
         self._close_dialog()
         self._start_selftest(mode, workers)
 
@@ -2009,7 +2009,7 @@ class CarConnectApp:
         )
         self.ota_workers_dropdown = ft.Dropdown(
             label="并发数", value=str(self.ota_workers), width=110, dense=True,
-            options=[ft.dropdown.Option(str(i)) for i in range(1, 6)],
+            options=[ft.dropdown.Option(str(i)) for i in range(1, 11)],
         )
         self.ota_force_check = ft.Checkbox(
             label="强制重装（同版本/更高版本也重刷）", value=self.ota_force)
@@ -2223,7 +2223,7 @@ class CarConnectApp:
             workers = int(self.ota_workers_dropdown.value or "1")
         except ValueError:
             workers = 1
-        workers = max(1, min(5, workers))
+        workers = max(1, min(10, workers))
         force = bool(self.ota_force_check.value)
         targets = ota_service.select_ota_targets(self.devices)
         if not targets:

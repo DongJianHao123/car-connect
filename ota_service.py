@@ -390,7 +390,7 @@ def run_batch_ota(devices, package_path, target_version, force=False, local_ip=N
         return
 
     max_workers = config.OTA_MAX_WORKERS if max_workers is None else max_workers
-    max_workers = max(1, min(5, int(max_workers)))
+    max_workers = max(1, min(10, int(max_workers)))
     if wait_timeout is None:
         wait_timeout = config.OTA_WAIT_TIMEOUT
     if poll_interval is None:

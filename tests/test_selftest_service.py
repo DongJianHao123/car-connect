@@ -23,6 +23,7 @@ class FakeClient:
         self.version_text = "0.8.0"
         self.fail_control_call = None
         self._control_calls = 0
+        self.fail_grab = False
         self.angles = {
             "grab_position": {"servo0": 100, "servo1": 200},
             "gripper_open": 30,
@@ -62,6 +63,8 @@ class FakeClient:
         self.calls.append(("control", action))
         if action == "stop":
             return {"ok": True, "completed": True, "error": ""}
+        if action == "grab" and self.fail_grab:
+            return {"ok": False, "completed": False, "error": "夹爪堵转"}
         self._control_calls += 1
         if self.fail_control_call == self._control_calls:
             return {"ok": False, "completed": False, "error": "电机堵转"}
@@ -163,9 +166,9 @@ class SafeTierTest(unittest.TestCase):
         self.assertTrue(record["summary"]["ok"])
         self.assertEqual(record["version"], "0.8.0")
         self.assertEqual(len(done_items), 5)
-        # 基础档的两组动作：10cm 往返 + 90° 往返
+        # 基础档的两组动作：10cm 往返 + 90° 往返；最后舵机项收尾抓取一次
         controls = [c[1] for c in fake.calls if c[0] == "control"]
-        self.assertEqual(controls, ["up", "down", "left", "right"])
+        self.assertEqual(controls, ["up", "down", "left", "right", "grab"])
         # 截图落盘
         self.assertEqual(len([n for n in os.listdir(tmp) if n.endswith(".jpg")]), 1)
         # 收尾三件套
@@ -177,6 +180,28 @@ class SafeTierTest(unittest.TestCase):
         self.assertEqual(len(previews), 6)
         self.assertEqual(len(writes), 2)
         self.assertEqual(writes[-1][2], fake.angles)
+
+    def test_arm_check_grab_runs_once_after_restore(self):
+        fake = FakeClient()
+        _, device, _ = _run(fake)
+        controls = [c[1] for c in fake.calls if c[0] == "control"]
+        self.assertEqual(controls.count("grab"), 1)
+        self.assertEqual(controls[-1], "grab")
+        arm = [i for i in device["selftest"]["items"]
+               if i["id"] == "arm_roundtrip"][0]
+        self.assertEqual(arm["status"], "pass")
+        self.assertEqual(arm["steps"][-1]["name"], "执行一次抓取")
+        self.assertTrue(arm["steps"][-1]["ok"])
+
+    def test_grab_failure_fails_arm_item(self):
+        fake = FakeClient()
+        fake.fail_grab = True
+        summary, device, _ = _run(fake)
+        arm = [i for i in device["selftest"]["items"]
+               if i["id"] == "arm_roundtrip"][0]
+        self.assertEqual(arm["status"], "fail")
+        self.assertEqual(arm["error"], "抓取动作失败：夹爪堵转")
+        self.assertEqual(summary["fail"], 1)
 
     def test_small_frame_fails_camera_on(self):
         fake = FakeClient()

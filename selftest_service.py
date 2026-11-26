@@ -150,7 +150,7 @@ def run_selftest(devices, mode=selftest_core.MODE_SAFE, concurrency=None,
     targets = select_targets(devices)
     if concurrency is None:
         concurrency = config.SELFTEST_CONCURRENCY
-    concurrency = max(1, min(5, int(concurrency)))
+    concurrency = max(1, min(10, int(concurrency)))
     factory = client_factory or SelftestClient
     total = len(targets)
 
@@ -581,11 +581,19 @@ def _run_arm(client, item):
                                                original["angles"]))
     item["steps"].append(_step("恢复后参数与原始值一致", config_ok, 0))
 
-    ok = moves_ok and restored and config_ok
+    # 舵机项收尾时真实执行一次抓取：角度预览都成功不代表整段抓取序列能跑完
+    # （夹爪/舵机供电不足等只在完整序列里暴露）。
+    grab = client.control("grab", {"speed": config.SELFTEST_SPEED}, timeout=10)
+    item["steps"].append(_step("执行一次抓取", grab["ok"], 0,
+                               error=grab.get("error", "")))
+
+    ok = moves_ok and restored and config_ok and grab["ok"]
     if not (restored and config_ok):
         item["error"] = "角度未恢复，请人工检查！"
     elif not moves_ok:
         item["error"] = "舵机动作未全部成功"
+    elif not grab["ok"]:
+        item["error"] = f"抓取动作失败：{grab.get('error') or '无响应'}"
     else:
         item["error"] = ""
     item["status"] = "pass" if ok else "fail"
