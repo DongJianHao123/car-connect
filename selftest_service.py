@@ -383,10 +383,7 @@ def _set_skip(item, reason):
 
 
 def _probe(client):
-    info = client.system_info()
-    if info:
-        return info
-    client.sleep(1)
+    """单次 3s 探测（spec §5：不可达须在 3 秒内判定，不重试）。"""
     return client.system_info()
 
 

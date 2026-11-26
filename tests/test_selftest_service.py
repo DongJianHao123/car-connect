@@ -243,7 +243,7 @@ class PrecheckTest(unittest.TestCase):
         record = device["selftest"]
         self.assertEqual(record["error"], "不可达")
         self.assertEqual(record["items"], [])
-        self.assertEqual(fake.calls, [("system_info",), ("system_info",)])
+        self.assertEqual(fake.calls, [("system_info",)])
         self.assertEqual(summary["unreachable"], 1)
 
 
