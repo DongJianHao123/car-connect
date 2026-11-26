@@ -176,3 +176,79 @@ def batch_summary(records):
         else:
             summary["fail"] += 1
     return summary
+
+
+# 每种驱动的两个手臂舵机 + 摆动步幅（幅度要大到人眼能明显看出动作）
+ARM_SWEEP = {
+    "zp10s": {"servos": ["servo0", "servo1"], "step": 40, "min": 0, "max": 270},
+    "sts3215": {"servos": ["servo1", "servo2"], "step": 400, "min": 0, "max": 4095},
+}
+
+
+def canonical_json(value):
+    """键序无关的 JSON 文本（用于角度配置比较）。"""
+    if isinstance(value, list):
+        return "[" + ",".join(canonical_json(item) for item in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ",".join(
+            f"{json.dumps(key)}:{canonical_json(value[key])}"
+            for key in sorted(value)) + "}"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def same_angles(a, b):
+    return canonical_json(a) == canonical_json(b)
+
+
+def _number_at(node, *path):
+    cursor = node
+    for key in path:
+        if not isinstance(cursor, dict):
+            return None
+        cursor = cursor.get(key)
+    if isinstance(cursor, (int, float)) and not isinstance(cursor, bool):
+        return cursor
+    return None
+
+
+def _swing_to(from_value, step, low, high):
+    """向量程中心方向摆一步；顶到限位时反向。"""
+    center = (low + high) / 2
+    preferred = from_value - step if from_value > center else from_value + step
+    clamped = min(high, max(low, preferred))
+    if clamped != from_value:
+        return int(clamped)
+    reverse = from_value + step if from_value > center else from_value - step
+    return int(min(high, max(low, reverse)))
+
+
+def plan_arm_sweep(driver, angles):
+    """
+    舵机故障排查计划：底座旋转 / 腕部各摆一次 + 夹爪张开→闭合。
+
+    只做角度预览（preview），不改写配置；恢复由调用方逆序 preview + 写回原始值。
+    """
+    conf = ARM_SWEEP.get(driver) or ARM_SWEEP["zp10s"]
+    original = json.loads(json.dumps(angles))
+    moves = []
+
+    for index, servo in enumerate(conf["servos"]):
+        value = _number_at(angles, "grab_position", servo)
+        if value is None:
+            continue
+        moves.append({
+            "key": f"grab_position.{servo}",
+            "label": "底座旋转" if index == 0 else "腕部",
+            "from": int(value),
+            "to": _swing_to(float(value), conf["step"], conf["min"], conf["max"]),
+        })
+
+    open_value = _number_at(angles, "gripper_open")
+    close_value = _number_at(angles, "gripper_close")
+    if open_value is not None and close_value is not None and open_value != close_value:
+        moves.append({"key": "gripper_open", "label": "夹爪",
+                      "from": int(open_value), "to": int(close_value)})
+
+    if not moves:
+        raise ValueError("角度配置里没有可调整的舵机参数")
+    return {"driver": driver, "original": original, "moves": moves}

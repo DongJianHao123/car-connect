@@ -112,3 +112,62 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(selftest_core.batch_summary(records),
                          {"pass": 1, "fail": 1, "unreachable": 1,
                           "cancelled": 1, "total": 4})
+
+
+class ArmSweepTest(unittest.TestCase):
+    ZP_ANGLES = {
+        "grab_position": {"servo0": 100, "servo1": 200},
+        "gripper_open": 30,
+        "gripper_close": 90,
+    }
+
+    def test_zp10s_plan(self):
+        plan = selftest_core.plan_arm_sweep("zp10s", self.ZP_ANGLES)
+        self.assertEqual(plan["driver"], "zp10s")
+        self.assertEqual([m["key"] for m in plan["moves"]],
+                         ["grab_position.servo0", "grab_position.servo1", "gripper_open"])
+        self.assertEqual([m["label"] for m in plan["moves"]],
+                         ["底座旋转", "腕部", "夹爪"])
+        self.assertEqual(plan["moves"][0]["from"], 100)
+        self.assertEqual(plan["moves"][0]["to"], 140)   # 100 在中心左侧 → +40
+        self.assertEqual(plan["moves"][1]["to"], 160)   # 200 在中心右侧 → -40
+        self.assertEqual((plan["moves"][2]["from"], plan["moves"][2]["to"]), (30, 90))
+
+    def test_sts3215_step_and_limits(self):
+        angles = {"grab_position": {"servo1": 2000, "servo2": 4000}}
+        plan = selftest_core.plan_arm_sweep("sts3215", angles)
+        self.assertEqual([m["key"] for m in plan["moves"]],
+                         ["grab_position.servo1", "grab_position.servo2"])
+        self.assertEqual(plan["moves"][0]["to"], 2400)
+        self.assertEqual(plan["moves"][1]["to"], 3600)
+
+    def test_clamp_at_boundary_then_reverse(self):
+        angles = {"grab_position": {"servo0": 270}}
+        plan = selftest_core.plan_arm_sweep("zp10s", angles)
+        self.assertEqual(plan["moves"][0]["to"], 230)   # 顶到上限后反向
+
+    def test_unknown_driver_uses_zp10s(self):
+        plan = selftest_core.plan_arm_sweep("", self.ZP_ANGLES)
+        self.assertEqual(len(plan["moves"]), 3)
+
+    def test_empty_raises(self):
+        with self.assertRaises(ValueError):
+            selftest_core.plan_arm_sweep("zp10s", {"other": 1})
+
+    def test_original_is_deep_copied(self):
+        plan = selftest_core.plan_arm_sweep("zp10s", self.ZP_ANGLES)
+        plan["original"]["grab_position"]["servo0"] = 1
+        self.assertEqual(self.ZP_ANGLES["grab_position"]["servo0"], 100)
+
+
+class CanonicalAnglesTest(unittest.TestCase):
+    def test_key_order_ignored(self):
+        self.assertTrue(selftest_core.same_angles(
+            {"a": 1, "b": {"c": 2, "d": 3}},
+            {"b": {"d": 3, "c": 2}, "a": 1}))
+        self.assertFalse(selftest_core.same_angles({"a": 1}, {"a": 2}))
+        self.assertFalse(selftest_core.same_angles({"a": [1, 2]}, {"a": [2, 1]}))
+
+    def test_canonical_json_sorted(self):
+        self.assertEqual(selftest_core.canonical_json({"b": 1, "a": 2}),
+                         '{"a":2,"b":1}')
